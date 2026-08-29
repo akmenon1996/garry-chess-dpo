@@ -14,11 +14,14 @@ studies that all live here; it does not correspond to this repository's
 Baselines: Maia-2 (13), NLL (5, 11), pairwise ranking (6, 12). Figures are written under
 `paper_figures/experiment{1,2,3}/`, following the paper's numbering.
 
-Known gap: the style-reweighted v1 grid is only lambda in {0.1, 0.2}; lambda = 0.4 was
-never trained or evaluated for v1, while v2 covers all three. The selected best v1 model
-is lambda = 0.20 / tau = 0.75 and the selected best v2 model is lambda = 0.40 / tau = 1.25
-(see `paper_figures/paper_figure_manifest.json`), so the v1 arm was chosen from a smaller
-grid than the v2 arm. Running step 7 with `--dpo_loss_weight 0.4` closes the gap.
+Scope note on the reweighted v1 sweep: as run, the v1 grid covers lambda in {0.1, 0.2},
+while v2 covers {0.1, 0.2, 0.4}. The selected models are lambda = 0.20 / tau = 0.75 for v1
+and lambda = 0.40 / tau = 1.25 for v2 (see `paper_figures/paper_figure_manifest.json`), so
+the published v1 arm was chosen from a 2x3 grid and the v2 arm from a 3x3 grid. The
+artifacts here are exactly what backs the camera-ready; adding v1 at lambda = 0.4 after the
+fact would make this directory disagree with the published results, so it is recorded
+rather than filled in. If a later revision revisits it, step 7 with
+`--dpo_loss_weight 0.4` is the missing cell.
 
 Follow-up work lives elsewhere: a learned style-fidelity model rather than a heuristic
 (`../experiment2_style_model/`), the depth study of how search depth saturates style
