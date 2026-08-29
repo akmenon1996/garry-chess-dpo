@@ -117,5 +117,28 @@ secrets/
 # Misc / Personal
 queue.json
 training_summaries.txt
+failed_gms.txt
 # Compressed archives of experiment result dirs (too large for git)
 final_experiments_for_paper/experiment3/depth_study_validation_results/*.tar.zst
+
+# =========================
+# Regenerable experiment caches / outputs
+# =========================
+# Stockfish MultiPV caches for the experiment3 depth study (~600 MB). Rebuilt on
+# demand by eval_all_types_in_one.py -- see final_experiments_for_paper/experiment3/README.md.
+final_experiments_for_paper/experiment3/sf_cache/
+
+# 600-dpi rasters of the depth-study figures (~30 MB). The committed PDFs and CSV
+# exports are the durable artifacts; re-render PNGs with generate_experiment3_paper_plots.py.
+final_experiments_for_paper/experiment3/paper_plots_depth_study/*.png
+
+# Style-embedding eval tensors, rebuilt by eval_style_embedding_model.py
+final_experiments_for_paper/experiment2_style_model/eval_outputs/**/embeddings_and_meta.npz
+final_experiments_for_paper/experiment2_style_model/eval_outputs/**/embeddings_and_meta.npz.zst
+
+# =========================
+# Adjacent (non-paper) work: website models, puzzle/course mining datasets.
+# Tracked separately from the paper artifacts; the data here is large and regenerable.
+# =========================
+website_famous_player_experiments/
+website_data_mining_experiments/

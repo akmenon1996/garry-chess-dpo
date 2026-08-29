@@ -1,0 +1,6 @@
+family,label,best_temp
+sft,NLL,0.25
+sft_pairwise,Pairwise,0.25
+dpo,DPO,0.25
+sft_and_dpo,NLL + DPO,0.25
+sft_and_dpo_w_style_v3,NLL + DPO + Style-v3,0.25

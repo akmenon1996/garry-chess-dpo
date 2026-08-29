@@ -1,0 +1,6 @@
+family,label,fixed_depth,metric,best_observed_temp,best_observed_mean
+sft,NLL,10,p_chosen_cond_inference,0.25,0.37506984713225905
+sft_pairwise,Pairwise,10,p_chosen_cond_inference,0.25,0.35815602280344244
+dpo,DPO,10,p_chosen_cond_inference,0.25,0.403744709048842
+sft_and_dpo,NLL + DPO,10,p_chosen_cond_inference,0.25,0.3851801073164614
+sft_and_dpo_w_style_v3,NLL + DPO + Style-v3,10,p_chosen_cond_inference,0.25,0.37812186268745596

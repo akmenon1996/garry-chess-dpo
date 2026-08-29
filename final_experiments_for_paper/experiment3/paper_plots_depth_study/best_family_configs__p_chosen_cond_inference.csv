@@ -1,0 +1,6 @@
+family,label,metric,depth,gibbs,temperature,mean,ci_lo,ci_hi,n_gms
+sft,NLL,p_chosen_cond_inference,4,False,1.0,0.38385495729725866,0.3696497228105141,0.3980601917840032,8
+sft_pairwise,Pairwise,p_chosen_cond_inference,4,False,1.0,0.36695548146697665,0.3541616809730866,0.3797492819608667,8
+dpo,DPO,p_chosen_cond_inference,4,False,1.0,0.4132335992538895,0.40014817600682756,0.4263190225009515,8
+sft_and_dpo,NLL + DPO,p_chosen_cond_inference,4,False,1.0,0.3936519280216663,0.37879802396372936,0.4085058320796033,8
+sft_and_dpo_w_style_v3,NLL + DPO + Style-v3,p_chosen_cond_inference,4,False,1.0,0.386794236887377,0.3724441902726904,0.40114428350206366,8

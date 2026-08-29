@@ -1699,8 +1699,8 @@ def generate_stockfish_cache(
     max_rows: Optional[int] = None,
 ) -> None:
     sf_cache_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-    if sf_cache_jsonl_path.exists:
-        print(f"Skipping generating sf cache for {sf_cfg} as data has already bin generated")
+    if sf_cache_jsonl_path.exists():
+        print(f"Skipping generating sf cache for {sf_cfg} as data has already been generated")
         return
 
     sf_engine = make_stockfish(
@@ -1717,8 +1717,9 @@ def generate_stockfish_cache(
         if max_rows:
             random.seed(max_rows)
             random.shuffle(ds.rows)
-            ds.rows = ds.rows[:500]
-            
+            ds.rows = ds.rows[:max_rows]
+
+
         limit = chess.engine.Limit(depth=int(sf_cfg.depth))
 
         try:

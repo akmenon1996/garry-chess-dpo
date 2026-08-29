@@ -16,7 +16,7 @@ To save disk space, the large generated datasets in this directory are stored zs
 ### Data Filtering
 
 ```sh
-python ./src/grandmaster_dpo/data_processing/style_embeddings_for_gms/build_twic_dataset.py --input ./final_experiments_for_paper/experiment2_style_model/raw_pgns_twic/twic_1k_plus_games.pgn --output-dir ./final_experiments_for_paper/experiment2_style_model/filtered_pgns_twic_1k_plus --sqlite ./final_experiments_for_paper/experiment2_style_model/twic_work_1k_plus.db --min-player-games 1000 --min-elo 2500 --max-games-per-player 500 --min-plies 5 --rebuild-db
+python ./src/grandmaster_dpo/data_processing/style_embeddings_for_gms/build_twic_dataset.py --input ./final_experiments_for_paper/experiment2_style_model/raw_pgns_twic/twic_1k_plus_games.pgn --output-dir ./final_experiments_for_paper/experiment2_style_model/filtered_pgns_twic_1k_plus --sqlite ./final_experiments_for_paper/experiment2_style_model/twic_work_1k_plus.db --min-elo 2500 --min-plies 5 --seed 42 --rebuild-db
 ```
 
 ### Extra Filtering by Player Name (remove top 9 gms) and Processing flattened training / eval data
@@ -85,9 +85,9 @@ For negative pairs we only match between same game type, different GMs in the sa
         --train-dir ./final_experiments_for_paper/experiment2_style_model/splits/train \
         --eval-dir ./final_experiments_for_paper/experiment2_style_model/splits/eval \
         --test-dir ./final_experiments_for_paper/experiment2_style_model/splits/test \
-        --train-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v1/train \
-        --eval-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v1/eval \
-        --test-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v1/test \
+        --train-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v2/train \
+        --eval-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v2/eval \
+        --test-out-dir ./final_experiments_for_paper/experiment2_style_model/pairs_v2/test \
         --variant v2 \
         --seed 42 \
         --max-positives-per-anchor 8 \
@@ -120,7 +120,7 @@ The model used for determining hard vs soft negatives was `screen_v1_phi0_tau0_7
 The below call requires more than 64 GB of ram to reliably run:
 
 ```bash
-python ./src/grandmaster_dpo/data_processing/style_embeddings_for_gms/add_stockfish_post_processing_metadata.py \
+python ./src/grandmaster_dpo/data_processing/style_embeddings_for_gms/add_stockfish_postprocessing_metadata.py \
     --input-root ./final_experiments_for_paper/experiment2_style_model/splits \
     --engine-path /opt/homebrew/bin/stockfish \
     --depth 18 \
@@ -473,8 +473,16 @@ python src/grandmaster_dpo/graphs/generate_style_embedding_paper_figures.py \
 --include-appendix
 ```
 
-For the per gm models:
+For the per gm models, use the experiment1 figure generator, which is the script that
+reads the per-GM eval result trees (`generate_style_embedding_paper_figures.py` only
+accepts `--eval-runs-root/--training-summary-dir/--output-dir` and operates on the
+embedding-model eval outputs above):
 
 ```bash
-python ./src/grandmaster_dpo/graphs/generate_style_embedding_paper_figures.py --eval_root ./final_experiments_for_paper/experiment1/eval_results_twic/ --v3_eval_root ./final_experiments_for_paper/experiment2_style_model/eval_results_single_gm_twic --out_dir ./final_experiments_for_paper/experiment2_style_model/eval_graphs_twic_single_gm/
+for gm in caruana nakamura firouzja carlsen wei vincent giri gukesh praggnanandhaa; do
+  python ./src/grandmaster_dpo/graphs/single_gm/generate_graphs.py \
+    --gm_name "$gm" \
+    --eval_root ./final_experiments_for_paper/experiment2_style_model/eval_results_single_gm_twic \
+    --out_dir ./final_experiments_for_paper/experiment2_style_model/eval_graphs_twic_single_gm/
+done
 ```

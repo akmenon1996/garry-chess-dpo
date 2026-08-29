@@ -424,7 +424,7 @@ class SftWithSfHelper(SftModel):
         
     @property
     def tag(self) -> str:
-        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"    
+        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"
     
 class SftPairwiseWithSfHelper(SftPairwiseModel):
 
@@ -436,7 +436,7 @@ class SftPairwiseWithSfHelper(SftPairwiseModel):
         
     @property
     def tag(self) -> str:
-        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"    
+        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"
     
 class SftAndDpoWithSfHelper(SftAndDpo):
 
@@ -458,7 +458,7 @@ class SftAndDpoWithSfHelper(SftAndDpo):
 
     @property
     def tag(self) -> str:
-        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"    
+        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"
     
 class SftAndDpoWStyleV1WithSfHelper(SftAndDpoWStyleV1):
     def __init__(
@@ -480,7 +480,7 @@ class SftAndDpoWStyleV1WithSfHelper(SftAndDpoWStyleV1):
 
     @property
     def tag(self) -> str:
-        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"    
+        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"
     
 class SftAndDpoWStyleV2WithSfHelper(SftAndDpoWStyleV2):
     def __init__(
@@ -502,7 +502,7 @@ class SftAndDpoWStyleV2WithSfHelper(SftAndDpoWStyleV2):
 
     @property
     def tag(self) -> str:
-        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"    
+        return f"{super().tag}_d_{self.depth}_pv_{self.multipv_topk}_cp_w_{self.restrict_cp_window}_{self.sf_cfg.use_gibbs}_t{self.sf_cfg.temperature:.2f}"
     
 class SftAndDpoWStyleV3WithSfHelper(SftAndDpoWStyleV3):
     def __init__(
@@ -534,82 +534,6 @@ class SftAndDpoWStyleV3WithSfHelper(SftAndDpoWStyleV3):
 # Factory: instantiate the family you want with shared args
 # ============================================================
 
-def build_models_for_gm(
-    *,
-    maia_type: str,
-    device: torch.device,
-    gm_dir: Path,
-    sf_cfgs: Optional[List[SfConfig]],
-    beta: float,
-    disable_initial_model_types: bool = False,
-) -> List[EvalModel]:
-    """
-    gm_dir expected to contain:
-      - policy_dpo_best.pt
-      - policy_sft_best.pt
-      - policy_pairwise_sft_best.pt
-    Adjust filenames as needed.
-    """
-    dpo_pt = gm_dir / "policy_dpo_best.pt"
-    sft_pt = gm_dir / "policy_sft_best.pt"
-    pw_pt = gm_dir / "policy_pairwise_sft_best.pt"
-
-    
-
-    # base only
-    models.append(BaseMaia2(maia_type=maia_type, device=device, policy_pt_path=None, beta=beta, sf_cfg=None, sf_engine=None))
-    if not disable_initial_model_types:
-        # non-SF runs
-        models.append(DpoModel(maia_type=maia_type, device=device, policy_pt_path=str(dpo_pt), beta=beta, sf_cfg=None, sf_engine=None))
-        models.append(SftModel(maia_type=maia_type, device=device, policy_pt_path=str(sft_pt), beta=beta, sf_cfg=None, sf_engine=None))
-        models.append(SftPairwiseModel(maia_type=maia_type, device=device, policy_pt_path=str(pw_pt), beta=beta, sf_cfg=None, sf_engine=None))
-
-    # SF-helper runs (depth lives in sf_cfg.depth)
-    if sf_cfgs is not None:
-        for sf_cfg in sf_cfgs:
-            sf_engine = make_stockfish(
-                sf_cfg.stockfish_path,
-                threads=int(sf_cfg.threads),
-                hash_mb=int(sf_cfg.hash_mb),
-                uci_elo=sf_cfg.uci_elo,
-                skill_level=None,
-                timeout=float(sf_cfg.timeout_s),
-            )
-            models.append(DpoWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=str(dpo_pt), beta=beta, sf_cfg=sf_cfg, sf_engine=sf_engine))
-            models.append(SftWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=str(sft_pt), beta=beta, sf_cfg=sf_cfg, sf_engine=sf_engine))
-            models.append(SftPairwiseWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=str(pw_pt), beta=beta, sf_cfg=sf_cfg, sf_engine=sf_engine))
-            beta = 0.6
-            dpo_loss_weight = 0.1
-            style_tau = 0.25
-            models.append(SftAndDpoWithSfHelper(maia_type=maia_type, 
-                                                device=device, 
-                                                policy_pt_path=f"{gm_dir}/policy_best_sft_and_dpo_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}.pt", 
-                                                beta=beta, 
-                                                dpo_loss_weight=dpo_loss_weight,
-                                                sf_cfg=sf_cfg, 
-                                                sf_engine=sf_engine))
-            
-            models.append(SftAndDpoWStyleV1WithSfHelper(maia_type=maia_type, 
-                                                        device=device, 
-                                                        policy_pt_path=f"{gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau={style_tau:.2f}.pt", 
-                                                        beta=beta, 
-                                                        dpo_loss_weight=dpo_loss_weight, 
-                                                        style_tau=style_tau, 
-                                                        sf_cfg=sf_cfg, 
-                                                        sf_engine=sf_engine))
-            
-            models.append(SftAndDpoWStyleV2WithSfHelper(maia_type=maia_type, 
-                                                        device=device, 
-                                                        policy_pt_path=f"{gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau={style_tau:.2f}.pt", 
-                                                        beta=beta, 
-                                                        dpo_loss_weight=dpo_loss_weight,
-                                                        style_tau=style_tau,
-                                                        sf_cfg=sf_cfg, 
-                                                        sf_engine=sf_engine))
-
-    return models
-
-
 def build_sf_models_for_gm(
     *,
     maia_type: str,
@@ -618,6 +542,7 @@ def build_sf_models_for_gm(
     experiment2_gm_dir: Path = Path("./final_experiments_for_paper/experiment2_style_model/trained_models_single_gm_twic/carlsen/"),
     style_embedding_model_dir: Path = Path('./final_experiments_for_paper/experiments2_style_model/trained_models/'),
     sf_cfgs: List[SfConfig],
+    include_non_sf_models: bool = False,
 ) -> Generator[EvalModel, None, None]:
     """
     gm_dir expected to contain:
@@ -629,18 +554,91 @@ def build_sf_models_for_gm(
     dpo_pt = experiment1_gm_dir / "policy_dpo_best.pt"
     sft_pt = experiment1_gm_dir / "policy_sft_best.pt"
     pw_pt = experiment1_gm_dir / "policy_pairwise_sft_best.pt"
-    sft_and_dpo_pt = experiment1_gm_dir / "policy_sft_and_dpo_best.pt"
-    sft_and_dpo_w_style_v1_pt = experiment1_gm_dir / "policy_sft_and_dpo_w_style_v1_best.pt"
-    sft_and_dpo_w_style_v2_pt = experiment1_gm_dir / "policy_sft_and_dpo_w_style_v2_best.pt"
 
-    sft_and_dpo_w_style_v3_pt = experiment2_gm_dir / "policy_sft_and_dpo_w_style_v3_best.pt"
+    beta = 0.6
+    anchor_sf_cfg = sf_cfgs[0]
 
-    final_v2_embedding_model_name = "final_v2_phi1_tau0_25_if_winner__pair-v2__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42"
-    final_v3_embedding_model_name = "final_v3_phi1_tau0_25_warm_from_v2final__pair-v3__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42"
+    if include_non_sf_models:
+        base_model = BaseMaia2(maia_type=maia_type, device=device, policy_pt_path=None, beta=beta, sf_cfg=None, sf_engine=None)
+        base_model.eval_dataset_sf_cfg = anchor_sf_cfg
+        yield base_model
 
-    models: List[EvalModel] = []
+        dpo_model = DpoModel(
+            maia_type=maia_type,
+            device=device,
+            policy_pt_path=f"{experiment1_gm_dir}/policy_best_dpo_beta={beta:.2f}.pt",
+            beta=beta,
+            sf_cfg=None,
+            sf_engine=None,
+        )
+        dpo_model.eval_dataset_sf_cfg = anchor_sf_cfg
+        yield dpo_model
 
-    # SF-helper runs (depth lives in sf_cfg.depth)
+        sft_model = SftModel(maia_type=maia_type, device=device, policy_pt_path=str(sft_pt), beta=beta, sf_cfg=None, sf_engine=None)
+        sft_model.eval_dataset_sf_cfg = anchor_sf_cfg
+        yield sft_model
+
+        pw_model = SftPairwiseModel(maia_type=maia_type, device=device, policy_pt_path=str(pw_pt), beta=beta, sf_cfg=None, sf_engine=None)
+        pw_model.eval_dataset_sf_cfg = anchor_sf_cfg
+        yield pw_model
+
+        for dpo_loss_weight in [0.2, 0.4]:
+            model = SftAndDpo(
+                maia_type=maia_type,
+                device=device,
+                policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}.pt",
+                beta=beta,
+                dpo_loss_weight=dpo_loss_weight,
+                sf_cfg=None,
+                sf_engine=None,
+            )
+            model.eval_dataset_sf_cfg = anchor_sf_cfg
+            yield model
+
+        for dpo_loss_weight in [0.1, 0.2]:
+            for style_tau in [0.25, 0.75, 1.25]:
+                model = SftAndDpoWStyleV1(
+                    maia_type=maia_type,
+                    device=device,
+                    policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau={style_tau:.2f}.pt",
+                    beta=beta,
+                    dpo_loss_weight=dpo_loss_weight,
+                    style_tau=style_tau,
+                    sf_cfg=None,
+                    sf_engine=None,
+                )
+                model.eval_dataset_sf_cfg = anchor_sf_cfg
+                yield model
+
+                model = SftAndDpoWStyleV2(
+                    maia_type=maia_type,
+                    device=device,
+                    policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau={style_tau:.2f}.pt",
+                    beta=beta,
+                    dpo_loss_weight=dpo_loss_weight,
+                    style_tau=style_tau,
+                    sf_cfg=None,
+                    sf_engine=None,
+                )
+                model.eval_dataset_sf_cfg = anchor_sf_cfg
+                yield model
+
+        for dpo_loss_weight in [0.6, 0.4, 0.8, 0.2, 1.0, 0.1]:
+            style_tau = 0.25
+            model = SftAndDpoWStyleV3(
+                maia_type=maia_type,
+                device=device,
+                policy_pt_path=f"{experiment2_gm_dir}/policy_best_sft_and_dpo_w_style_v3_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_tau={style_tau:.2f}_embedding_model=final_v3_phi1_tau0_25_warm_from_v2final__pair-v3__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42.pt",
+                beta=beta,
+                dpo_loss_weight=dpo_loss_weight,
+                style_tau=style_tau,
+                style_embedding_chkpt=f"{style_embedding_model_dir}/final_v3_phi1_tau0_25_warm_from_v2final__pair-v3__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42/best.pt",
+                sf_cfg=None,
+                sf_engine=None,
+            )
+            model.eval_dataset_sf_cfg = anchor_sf_cfg
+            yield model
+
     for sf_cfg in sf_cfgs:
         sf_engine = make_stockfish(
             sf_cfg.stockfish_path,
@@ -654,9 +652,6 @@ def build_sf_models_for_gm(
         yield SftWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_sft_best.pt", beta=0.6, sf_cfg=sf_cfg, sf_engine=sf_engine)
         yield SftPairwiseWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_pairwise_sft_best.pt", beta=0.6, sf_cfg=sf_cfg, sf_engine=sf_engine)
 
-        beta = 0.6
-        dpo_loss_weight = 0.1
-        style_tau = 0.25
         for dpo_loss_weight in [0.2, 0.4]:
             yield SftAndDpoWithSfHelper(maia_type=maia_type, 
                                                 device=device, 
@@ -665,8 +660,6 @@ def build_sf_models_for_gm(
                                                 dpo_loss_weight=dpo_loss_weight,
                                                 sf_cfg=sf_cfg,
                                                 sf_engine=sf_engine)       
-            #yield SftAndDpoWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_beta=0.60_dpo_loss_weight=0.20.pt", beta=0.6, dpo_loss_weight=0.2, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelper(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_beta=0.60_dpo_loss_weight=0.40.pt", beta=0.6, dpo_loss_weight=0.4, sf_cfg=sf_cfg)
 
         for dpo_loss_weight in [0.1, 0.2]:
             for style_tau in [0.25, 0.75, 1.25]:
@@ -678,11 +671,6 @@ def build_sf_models_for_gm(
                                                             style_tau=style_tau, 
                                                             sf_cfg=sf_cfg,
                                                             sf_engine=sf_engine)    
-            #yield SftAndDpoWithSfHelperWStyleV1(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta=0.60_dpo_loss_weight=0.10_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.75.pt", beta=0.6, dpo_loss_weight=0.1, style_tau=0.75, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV1(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta=0.60_dpo_loss_weight=0.10_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=1.25.pt", beta=0.6, dpo_loss_weight=0.1, style_tau=1.25, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV1(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.25.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=0.25, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV1(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.75.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=0.75, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV1(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_sim_utility_weight_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=1.25.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=1.25, sf_cfg=sf_cfg)
 
                 yield SftAndDpoWStyleV2WithSfHelper(maia_type=maia_type, 
                                                             device=device, 
@@ -692,13 +680,9 @@ def build_sf_models_for_gm(
                                                             style_tau=style_tau,
                                                             sf_cfg=sf_cfg,
                                                             sf_engine=sf_engine)    
-            #yield SftAndDpoWithSfHelperWStyleV2(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta=0.60_dpo_loss_weight=0.10_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.75.pt", beta=0.6, dpo_loss_weight=0.1, style_tau=0.75, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV2(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta=0.60_dpo_loss_weight=0.10_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=1.25.pt", beta=0.6, dpo_loss_weight=0.1, style_tau=1.25, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV2(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.25.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=0.25, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV2(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=0.75.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=0.75, sf_cfg=sf_cfg)
-            #yield SftAndDpoWithSfHelperWStyleV2(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v2_beta=0.60_dpo_loss_weight=0.20_style_cp_scale=40.00_style_piece_bonus=1.00_style_positional_bonus=2.00_style_tau=1.25.pt", beta=0.6, dpo_loss_weight=0.2, style_tau=1.25, sf_cfg=sf_cfg)
 
         for dpo_loss_weight in [0.6, 0.4, 0.8, 0.2, 1.0, 0.1]:
+            style_tau = 0.25
             yield SftAndDpoWStyleV3WithSfHelper(maia_type=maia_type, 
                                                         device=device, 
                                                         policy_pt_path=f"{experiment2_gm_dir}/policy_best_sft_and_dpo_w_style_v3_beta={beta:.2f}_dpo_loss_weight={dpo_loss_weight:.2f}_style_tau={style_tau:.2f}_embedding_model=final_v3_phi1_tau0_25_warm_from_v2final__pair-v3__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42.pt", 
@@ -708,11 +692,3 @@ def build_sf_models_for_gm(
                                                         embedding_model_chkpt_name=f"{style_embedding_model_dir}/final_v3_phi1_tau0_25_warm_from_v2final__pair-v3__phi-phi1__edim-256__bs-4096__lr-0.0003__tau-0.25__seed-42/best.pt",
                                                         sf_cfg=sf_cfg,
                                                         sf_engine=sf_engine)   
-        #yield SftAndDpoWithSfHelperWStyleV3(maia_type=maia_type, device=device, policy_pt_path=f"{experiment2_gm_dir}/policy_best_sft_and_dpo_w_style_v3_beta=0.60_dpo_loss_weight=0.10_style_tau=0.25_embedding_model={final_v3_embedding_model_name}.pt", beta=0.6, dpo_loss_weight=0.1, style_tau_inference=0.25, embedding_model_name=final_v3_embedding_model_name, sf_cfg=sf_cfg)
-
-        for dpo_loss_weight in [0.10, 0.20, 0.40, 0.60, 0.80, 1.00]:
-            for style_tau in [0.25, 0.75, 1.25]:
-                #yield SftAndDpoWithSfHelperWStyleV3(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v3_beta=0.60_dpo_loss_weight={dpo_loss_weight:.2f}_style_tau={style_tau:.2f}_embedding_model={final_v2_embedding_model_name}.pt", beta=0.6, dpo_loss_weight=dpo_loss_weight, style_tau_inference=style_tau, embedding_model_name=final_v2_embedding_model_name, sf_cfg=sf_cfg)
-                #yield SftAndDpoWithSfHelperWStyleV3(maia_type=maia_type, device=device, policy_pt_path=f"{experiment1_gm_dir}/policy_best_sft_and_dpo_w_style_v3_beta=0.60_dpo_loss_weight={dpo_loss_weight:.2f}_style_tau={style_tau:.2f}_embedding_model={final_v3_embedding_model_name}.pt", beta=0.6, dpo_loss_weight=dpo_loss_weight, style_tau_inference=style_tau, embedding_model_name=final_v3_embedding_model_name, sf_cfg=sf_cfg)
-                pass
-
