@@ -1,6 +1,30 @@
-Reproducibility Commands
+# Experiment 1 -- Objective Ablations (the CoG paper)
 
-Note that experiment 1 encompasses all style experiments in the initial paper submitted to IEEE CoG. Followup revisions and/or arxiv versions will have separate experiments for a new depth study (how depth saturates style), a model for the style fidelity rather than a heuristic, and styleometry.
+This directory contains every experiment in the IEEE CoG paper (accepted, oral
+presentation). The paper's own Experiment 1/2/3 numbering refers to three objective
+studies that all live here; it does not correspond to this repository's
+`experiment1/`, `experiment2_style_model/`, `experiment3/` directories.
+
+| Paper | Study | Sweep | Steps below |
+| --- | --- | --- | --- |
+| Experiment 1 | Effect of DPO beta on style fidelity | beta in {0.02, 0.05, 0.10, 0.20, 0.40, 0.60} | 9, 16 |
+| Experiment 2 | Mixing NLL with vanilla DPO | beta = 0.6, lambda in {0.1, 0.2, 0.4} | 4, 10 |
+| Experiment 3 | Style-reweighted preference optimization, v1 and v2 | beta = 0.6, lambda in {0.1, 0.2, 0.4}, tau in {0.25, 0.75, 1.25} | 7, 8, 14, 15 |
+
+Baselines: Maia-2 (13), NLL (5, 11), pairwise ranking (6, 12). Figures are written under
+`paper_figures/experiment{1,2,3}/`, following the paper's numbering.
+
+Known gap: the style-reweighted v1 grid is only lambda in {0.1, 0.2}; lambda = 0.4 was
+never trained or evaluated for v1, while v2 covers all three. The selected best v1 model
+is lambda = 0.20 / tau = 0.75 and the selected best v2 model is lambda = 0.40 / tau = 1.25
+(see `paper_figures/paper_figure_manifest.json`), so the v1 arm was chosen from a smaller
+grid than the v2 arm. Running step 7 with `--dpo_loss_weight 0.4` closes the gap.
+
+Follow-up work lives elsewhere: a learned style-fidelity model rather than a heuristic
+(`../experiment2_style_model/`), the depth study of how search depth saturates style
+(`../experiment3/`), and styleometry.
+
+## Reproducibility Commands
 
 For each of the 9 GMs in the twic raw pgn folder (i.e. carlsen) -- we don't provide these PGNs as they were paid for --:
 

@@ -6,13 +6,14 @@ were run:
 
 | Directory | Experiment | Guide |
 | --- | --- | --- |
-| `experiment1/` | Grandmaster-likeness evaluation — NLL / pairwise-NLL / DPO ablations and the style-reweighted v1 and v2 variants | [experiment1/README.md](experiment1/README.md) |
+| `experiment1/` | Objective ablations — NLL, pairwise ranking, DPO, and the style-reweighted v1/v2 mixed objectives. This is the entire CoG paper. | [experiment1/README.md](experiment1/README.md) |
 | `experiment2_style_model/` | Learned style-embedding model (TWIC), and the per-GM style-v3 policies trained against it | [experiment2_style_model/README.md](experiment2_style_model/README.md) |
 | `experiment3/` | Search-depth ablation — how stylistic fidelity decays under increasing Stockfish filtering | [experiment3/README.md](experiment3/README.md) |
 
-Experiment 1 covers the style experiments in the initial CoG submission. Experiments 2
-and 3 are the follow-up work: a learned style model in place of a heuristic, and the
-depth study.
+Careful with numbering: the paper's Experiments 1-3 (the beta sweep, NLL+DPO mixing, and
+style reweighting) are all inside `experiment1/`. The `experiment2_style_model/` and
+`experiment3/` directories are follow-up work that is not in the paper -- a learned style
+model in place of the heuristic, and the depth study.
 
 ## Running the commands
 

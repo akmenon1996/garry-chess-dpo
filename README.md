@@ -54,25 +54,56 @@ To our knowledge, this represents one of the first applications of DPO to a stru
 
 ---
 
-## DPO vs NLL: Controlled Ablations
+## Objective Ablations
 
-We compare three training strategies:
+We compare six training objectives against the Maia-2 base policy:
 
-* Standard supervised fine-tuning (NLL) — next-move prediction
-* Pairwise supervised fine-tuning
-* Direct Preference Optimization (DPO)
+* Supervised fine-tuning (NLL) — next-move prediction
+* Pairwise logistic ranking
+* Direct Preference Optimization (DPO), swept over β
+* NLL + λ·DPO
+* NLL + λ·DPO with style-reweighted preferences (v1: current move and board)
+* NLL + λ·DPO with style-reweighted preferences (v2: ±5-ply board window)
 
-All models share:
-
-* identical datasets
-* identical initialization
-* identical evaluation protocols
+All models share identical datasets, initialization, and evaluation protocols.
+Reweighting uses a nonnegative weight `w = exp(-style_score / τ)` on each preference
+pair, so stylistically mismatched pairs exert greater influence on the DPO term.
 
 ### Key Findings
 
-* DPO yields approximately 2× improvement in mean log-probability gap between the Grandmaster’s chosen move and Maia’s next-best alternative.
-* DPO achieves these gains with minimal additional KL divergence from the base Maia-2 policy.
-* Preference optimization produces stronger shallow-search performance with less stylistic drift.
+Means over the nine grandmasters, computed across player-level means (Table I of the
+paper):
+
+| Objective | P(chosen) | MRR | LogP gap | KL vs Maia-2 | Entropy | CP gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| Maia-2 | 31% | 0.59 | 1.81 | 0.00 | 1.49 | 421 |
+| NLL | 32% | 0.61 | 1.92 | 0.18 | 1.55 | 410 |
+| Pairwise ranking | 29% | 0.60 | 1.68 | 0.16 | 1.55 | 408 |
+| DPO (β=0.6) | 36% | 0.59 | 3.53 | 0.23 | 0.88 | 404 |
+| NLL + DPO | 32% | 0.61 | 2.04 | 0.17 | 1.45 | 407 |
+| NLL + reweighted v1 | 32% | 0.61 | 2.00 | 0.17 | 1.47 | 413 |
+| NLL + reweighted v2 | 33% | 0.61 | 2.16 | 0.16 | 1.41 | 417 |
+
+* Plain DPO buys separation at the cost of distribution collapse. It raises P(chosen)
+  from 31% to 36% and nearly doubles the log-probability gap (1.81 → 3.53), but entropy
+  drops from 1.49 to 0.88, MRR falls back to the Maia-2 level (0.59), and it drifts
+  furthest from the base policy (KL 0.23).
+* Adding the supervised term restores diversity. NLL + DPO keeps MRR at 0.61 and entropy
+  at 1.45 while still improving separation over NLL alone.
+* Style reweighting is what balances separation against top-1 likelihood. Reweighted v2
+  reaches the best overall trade-off: it ties the highest MRR (0.61), improves P(chosen)
+  to 33%, widens the log-probability gap to 2.16, and does so at the *lowest* KL from
+  Maia-2 (0.16) with entropy nearest the base policy (1.41).
+* It is also the most human-like in engine terms. Reweighted v2 has the largest centipawn
+  gap to Stockfish among the fine-tuned models (417), meaning it deviates from
+  engine-optimal play more than the alternatives while still improving imitation metrics.
+* Richer style signal helps: v2 (±5-ply context) beats v1 (single move and board) on every
+  core metric, so even modest improvements to the heuristic pay off.
+
+Main takeaway: the best formulation is not plain DPO. Style-aware reweighted mixed
+objectives recover grandmaster-specific behavior most faithfully, and NLL + reweighted v2
+gives the best balance of move-selection accuracy, opening-style fidelity, ranking
+quality, and human-like deviation from engine-optimal play.
 
 ---
 
@@ -115,74 +146,59 @@ It only acts as a tactical constraint during evaluation.
 
 ---
 
-## Strength vs Human-Likeness Tradeoff
+## Strength vs Human-Likeness Tradeoff (follow-up work)
 
-We perform a systematic search-depth sweep, with depth 16 held out as the
+Beyond the paper, we run a systematic search-depth sweep, with depth 16 held out as the
 reference engine rather than as a swept condition:
 
 ```
 Search depth ∈ {2, 4, 6, 8, 10, 12}      reference: depth 16
 ```
 
-For each depth we measure:
-
-* engine-based Elo estimates
-* all human-likeness metrics
-
-This reveals a Pareto frontier:
-
-* deeper search → stronger tactical play
-* deeper search → weaker stylistic fidelity
-
-DPO-trained policies retain stylistic alignment longer under increasing search depth than NLL baselines.
+For each depth we measure engine-based Elo estimates and all human-likeness metrics,
+tracing a Pareto frontier: deeper search buys tactical strength and costs stylistic
+fidelity. This is the depth ablation in `final_experiments_for_paper/experiment3/`; its
+results are not part of the CoG paper.
 
 ---
 
 # Experiments
 
-The numbering matches the directories under
-[`final_experiments_for_paper/`](final_experiments_for_paper/README.md).
+Two numbering schemes exist and they do not line up. The paper's Experiments 1-3 are the
+three objective studies, and all of them live inside the repository's `experiment1/`
+directory. The repository's `experiment2_style_model/` and `experiment3/` are follow-up
+work that is not in the paper.
 
-## 1. Grandmaster-Likeness Evaluation [Complete] — CoG oral paper
+## The paper's experiments (all under `final_experiments_for_paper/experiment1/`)
 
-Held-out positions evaluate how closely policies match the original Grandmaster
-decisions, comparing NLL, pairwise NLL and DPO under identical data, initialization
-and eval protocol, plus the heuristic style-reweighted v1 and v2 variants.
+| Paper | Study | Sweep |
+| --- | --- | --- |
+| Experiment 1 | Effect of DPO β on grandmaster-style fidelity | β ∈ {0.02, 0.05, 0.10, 0.20, 0.40, 0.60} |
+| Experiment 2 | Mixing NLL with vanilla DPO | β = 0.6, λ ∈ {0.1, 0.2, 0.4} |
+| Experiment 3 | Style-reweighted preference optimization (v1 and v2) | β = 0.6, λ ∈ {0.1, 0.2, 0.4}, τ ∈ {0.25, 0.75, 1.25} |
 
-Metrics:
+Baselines throughout: Maia-2, NLL, and pairwise ranking. Figures follow the paper's
+numbering under `experiment1/paper_figures/experiment{1,2,3}/`.
 
-* Top-1 accuracy
-* Log-probability gap statistics
-* KL divergence vs base policy
-* Opening distribution similarity
-* Tactical volatility metrics
+Evaluation covers nine grandmasters — Carlsen, Caruana, Wei, Vincent, Nakamura, Gukesh,
+Giri, Firouzja, Praggnanandhaa — with 500 curated games each (400 train / 100 validation),
+stratified 60% blitz, 30% rapid, 10% classical. Metrics: P(chosen), MRR, log-probability
+gap, KL from Maia-2, policy entropy, opening first-move distributions, and mean centipawn
+gap to Stockfish at MultiPV 10 / depth 10.
 
----
+## Follow-up work (not in the paper)
 
-## 2. Learned Style Model
+* `experiment2_style_model/` — replaces the hand-specified style heuristic with a learned
+  style embedding trained contrastively over TWIC games, then retrains per-GM policies
+  (style v3) whose DPO reweighting is driven by that model.
+* `experiment3/` — the search-depth ablation described above.
 
-Replaces the hand-specified style heuristic with a learned style embedding trained
-contrastively over TWIC games, then retrains per-GM policies whose DPO reweighting is
-driven by that model rather than by a heuristic utility.
+## Strength estimation (supporting tooling)
 
----
-
-## 3. Depth Ablation
-
-By increasing tactical filtering strength at inference time, we isolate whether stylistic
-preferences learned via DPO persist under increasing tactical pressure.
-
-This experiment reveals where human style survives and where it breaks down.
-
----
-
-## Strength Estimation (supporting tooling)
-
-Playing strength is estimated using a local engine-vs-engine evaluation harness
+Playing strength is estimated with a local engine-vs-engine harness
 (`src/grandmaster_dpo/eval/single_gm/strength_estimator.py` and the fixed-compute
-gauntlet), with fixed time controls, color swapping, and Elo confidence intervals.
-Optional evaluation is performed using the Lichess Bot API. This supports the
-experiments above rather than being a numbered experiment of its own.
+gauntlet): fixed time controls, color swapping, Elo confidence intervals. Optional
+evaluation uses the Lichess Bot API.
 
 ---
 
