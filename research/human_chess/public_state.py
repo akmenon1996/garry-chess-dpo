@@ -192,7 +192,9 @@ def project(events, bundle_hash, mode="live", status="running"):
         extra = analyses.get(event["seq"])
         if extra:
             entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
-        entry["explanations"] = grounded(before, ranked, entry.get("analysis"))
+        entry["explanations"] = grounded(
+            before, ranked, entry.get("analysis"), f.get("human_context")
+        )
         selected = commentary.get(event["seq"])
         if selected and selected.get("key") == f["key"]:
             entry["explanations"].update(selected["explanations"])

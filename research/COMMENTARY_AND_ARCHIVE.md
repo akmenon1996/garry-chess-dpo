@@ -37,3 +37,11 @@ The public lab exports each predecision all-legal-move probability distribution,
 Signal export is optional and cannot suppress a primary forecast. Only explicit predecision fields are included: observed result/next-move targets and local paths are excluded. MongoDB stores an immutable input-signals evaluation for each commitment. The authenticated private checkpoint uploader extracts only committed signal packets into separate immutable R2 documents; the public historical signal endpoint returns those packets, never the raw checkpoint. The latest state includes only the current full packet, keeping the history view compact. Missing historical packets remain unavailable.
 
 The engine panel's human-likelihood value and legal-move rank come from the frozen DSC distribution for that exact position. They are not a binary test of whether a human can find a move, a calibrated difficulty score, or a player-specific attribution.
+
+## Player-centered commentary
+
+The narrative now prioritizes the player: recorded classical repertoire frequency and results, previous match result/standing, recent matching choices, and the opponent's recorded replies in the same line. Returning to a familiar choice after a loss is marked as a possible interpretation, never a known mental state.
+
+Build the derived context with `python -m human_chess.human_history --games historical.jsonl --bundle bundle.json --match-pgn match.pgn --schedule rounds.json --out player-history.json`. Only completed classical games strictly before the frozen cutoff are eligible. Repertoire windows are color-specific; every game on a tied boundary date is retained. The match uses official round `startsAt` dates rather than anomalous raw PGN dates. Current-game and future results are excluded. The dataset covers available source games and is not a complete career record.
+
+The small, hash-verified derived repertoire artifact is distributed separately from Git, with Lichess CC BY-SA 4.0 attribution and links to source games. It does not change the frozen move-prediction models. Missing history or delayed commentary cannot prevent a primary forecast. Sources and sample dates remain visible in each explanation.

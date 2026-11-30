@@ -61,6 +61,15 @@ def setup(config):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(binary)
     target.chmod(0o755)
+    history = config.get("human_history")
+    if history:
+        try:
+            verified_download(history["url"], history["path"], history["sha256"])
+        except (OSError, ValueError, requests.RequestException) as error:
+            print(
+                json.dumps(dict(human_history="unavailable", error=type(error).__name__)),
+                flush=True,
+            )
     from chessds_dsc.registry import fetch, resolve
 
     from .policy import MaiaPolicy
@@ -85,6 +94,11 @@ def run(config, output, seconds, mode="live"):
     if not token or not endpoint.startswith("https://"):
         raise ValueError("Hosted publisher configuration missing")
     root = Path(config["bundle_dir"])
+    history = config.get("human_history")
+    if history and Path(history["path"]).exists() and digest(history["path"]) == history["sha256"]:
+        os.environ["CHESS_HUMAN_HISTORY"] = history["path"]
+    else:
+        os.environ.pop("CHESS_HUMAN_HISTORY", None)
     if digest(root / "bundle.json") != config["bundle_sha256"]:
         raise ValueError("Hosted bundle changed")
     stop = threading.Event()
