@@ -188,6 +188,7 @@ def main():
             p = policy.probabilities(row["position"], row["moves"])
             elapsed = time.monotonic() - tick
             r = {k: row[k] for k in ["game_id", "date", "player", "ply", "phase"]}
+            r['target']=row['target']
             baseline.append(dict(r, **score(row["moves"], row["human"], row["target"])))
             records.append(
                 dict(

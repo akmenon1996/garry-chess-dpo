@@ -30,6 +30,8 @@ def options(board, infos, forecast):
             continue
         score = item["score"].white()
         uci = pv[0]["uci"]
+        if any(o['uci']==uci for o in result):
+            continue
         result.append(
             dict(
                 uci=uci,
@@ -133,19 +135,22 @@ class EngineWorker:
         nodes, seconds = self.budgets[task["stage"]]
         started = time.monotonic()
         collected = {}
+        iterations = {}
+        multipv = min(5,board.legal_moves.count())
         interrupted = False
         with engine.analysis(
             board,
             chess.engine.Limit(nodes=nodes, time=seconds),
-            multipv=min(5, board.legal_moves.count()),
+            multipv=multipv,
             game=task["game"],
         ) as search:
             with self.condition:
                 task["preempted"] = False
                 self.active = (f["key"], search, task)
             for info in search:
-                if info.get("pv") and "score" in info:
+                if info.get("pv") and "score" in info and not info.get('lowerbound') and not info.get('upperbound'):
                     collected[info.get("multipv", 1)] = info
+                    iterations.setdefault(info.get('depth',0),{})[info.get('multipv',1)]=info
                 with self.condition:
                     priority_waiting = any(
                         not t["complete"] and t["forecast"]["key"] == self.current and t is not task
@@ -161,7 +166,9 @@ class EngineWorker:
             with self.condition:
                 self.active = None
         interrupted = interrupted or task.pop("preempted", False)
-        values = options(board, list(collected.values()), f)
+        complete=[d for d,vs in iterations.items() if len(vs)==multipv]
+        coherent=iterations[max(complete)] if complete else collected
+        values = options(board, list(coherent.values()), f)
         if values:
             task["version"] += 1
             previous = task["previous"]

@@ -291,6 +291,18 @@ class Predictor:
             signal_packet = export_signals(row, self.models, forecasts, b)
             signal_packet['adaptive_context'] = adaptive_context
             signal_packet['persona_context'] = persona_context
+            if adaptive_context:
+                signal_packet['adaptive_components']=dict(
+                    feature_names=self.adaptive_model['feature_names'],
+                    feature_values=prepared['x'].tolist(),
+                    shared_weights=self.adaptive_model['weights'],
+                    player_weights=self.adaptive_model['profiles'].get(pid,[0.]*len(self.adaptive_model['weights'])),
+                    gate_names=self.adaptive_model['gate_names'],
+                    gate_features=prepared['gate'].tolist(),
+                    gate_weights=self.adaptive_model['gate'],
+                    human_policy=prepared['human'].tolist(),
+                    engine_temperature=self.adaptive_model['engine_temperature'],
+                    engine_loss_cp=prepared['loss'].tolist())
         except Exception:
             signal_packet = None
         return dict(
