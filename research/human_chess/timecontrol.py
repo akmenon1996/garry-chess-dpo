@@ -17,7 +17,11 @@ def parse_control(text):
         m, seconds, increment = match.groups()
         moves = int(m) if m else None
         seconds = int(seconds)
-        if seconds < 1 or moves == 0 or (moves is None and i != len(parts) - 1):
+        if (
+            (seconds < 1 and (i == 0 or int(increment or 0) == 0))
+            or moves == 0
+            or (moves is None and i != len(parts) - 1)
+        ):
             return None
         stages.append(dict(moves=moves, seconds=seconds, increment=int(increment or 0)))
     return stages

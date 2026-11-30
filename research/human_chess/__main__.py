@@ -63,8 +63,55 @@ def main():
     s.add_argument(
         "--mode", choices=["engine", "human", "hybrid", "personal", "clock", "form"], default="form"
     )
+    s = sub.add_parser("live")
+    s.add_argument("bundle_dir")
+    s.add_argument("--out", required=True)
+    s.add_argument("--max-seconds", type=int, default=28800)
+    s.add_argument("--mode", choices=["live", "preflight"], default="live")
+    s = sub.add_parser("live-report")
+    s.add_argument("ledger")
+    s = sub.add_parser("launch-live")
+    s.add_argument("bundle_dir")
+    s.add_argument("--out", required=True)
+    s.add_argument("--expected-sha", required=True)
+    s.add_argument("--max-seconds", type=int, default=32400)
+    s = sub.add_parser("prepare-match")
+    s.add_argument("run_dir")
+    s.add_argument("--event-audit", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--cutoff", default="2026-11-30")
+    s = sub.add_parser("freeze-match-form")
+    s.add_argument("bundle_dir")
+    s.add_argument("--tournament", required=True)
+    s.add_argument("--match-pgn", required=True)
+    s.add_argument("--history", required=True)
+    s.add_argument("--out", required=True)
     a = p.parse_args()
-    if a.command == "forecast":
+    if a.command == "freeze-match-form":
+        from .match import freeze_recent_form
+
+        result = freeze_recent_form(a.bundle_dir, a.tournament, a.match_pgn, a.history, a.out)
+    elif a.command == "prepare-match":
+        from .match import prepare_match
+
+        result = prepare_match(a.run_dir, a.event_audit, a.out, a.cutoff)
+    elif a.command == "launch-live":
+        from .launch import launch
+
+        if a.max_seconds < 1:
+            p.error("max-seconds must be positive")
+        result = launch(a.bundle_dir, a.out, a.expected_sha, a.max_seconds)
+    elif a.command == "live":
+        from .live import run_live
+
+        if a.max_seconds < 1:
+            p.error("max-seconds must be positive")
+        result = run_live(a.bundle_dir, a.out, a.max_seconds, a.mode)
+    elif a.command == "live-report":
+        from .live import evaluate, read_events
+
+        result = evaluate(read_events(a.ledger))
+    elif a.command == "forecast":
         from .forecast import forecast
 
         result = forecast(
