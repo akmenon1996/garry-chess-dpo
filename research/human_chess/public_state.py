@@ -98,6 +98,8 @@ def project(events, bundle_hash, mode="live", status="running"):
         signals=None,
         summary=dict(observed=0, scored=0, missed=0, models={}),
     )
+    if events and events[0].get("standings"):
+        state["standings"] = events[0]["standings"]
     if not views:
         return state
     latest = views[-1]
@@ -208,6 +210,8 @@ def project(events, bundle_hash, mode="live", status="running"):
             adaptive_context=f.get("adaptive_context"),
             persona_context=f.get("persona_context"),
         )
+        if f.get("standings_context") is not None:
+            entry["standings_context"] = f["standings_context"]
         extra = analyses.get(event["seq"])
         if extra:
             entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
@@ -256,6 +260,7 @@ def project(events, bundle_hash, mode="live", status="running"):
                 commentary_status=entry["commentary_status"],
                 adaptive_context=entry.get('adaptive_context'),
                 persona_context=entry.get('persona_context'),
+                standings_context=entry.get('standings_context'),
             )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")
