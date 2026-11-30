@@ -18,7 +18,14 @@ import chess.pgn
 import numpy as np
 import requests
 
-from .blend import FIXED_BLEND, blend, pressure_context
+from .blend import (
+    FIXED_BLEND,
+    TACTICAL_RERANKER,
+    blend,
+    evaluation_loss,
+    pressure_context,
+    tactical_rerank,
+)
 from .data import digest
 from .experiment import outcome_vector, probabilities
 from .features import vectors
@@ -265,6 +272,11 @@ class Predictor:
         if study:
             primary = forecasts[b["primary_model"]]
             forecasts[FIXED_BLEND] = blend(primary, forecasts["engine"]).tolist()
+            if "tactical_weight" in study:
+                loss = evaluation_loss([candidate["cp"] for candidate in candidates])
+                forecasts[TACTICAL_RERANKER] = tactical_rerank(
+                    primary, loss, study["tactical_weight"]
+                ).tolist()
             pressure = pressure_context(study["standings"], pid, study["scheduled_start"])
         outcome = b["outcome"]
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])

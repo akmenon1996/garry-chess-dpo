@@ -9,6 +9,7 @@ import threading
 import time
 import zipfile
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from pathlib import Path
 
 import requests
@@ -104,6 +105,12 @@ def recording_bundle(config):
         raise ValueError("Event players differ from the frozen model bundle")
     for player in (white, black):
         pressure_context(game["standings"], player, game["scheduled_start"])
+    study = dict(standings=game["standings"], scheduled_start=game["scheduled_start"])
+    if "tactical_weight" in game:
+        weight = game["tactical_weight"]
+        if type(weight) not in (float, int) or not isfinite(weight) or weight < 0:
+            raise ValueError("Invalid tactical reranker weight")
+        study["tactical_weight"] = weight
     bundle.update(
         expected_white=white,
         expected_black=black,
@@ -111,7 +118,7 @@ def recording_bundle(config):
         scheduled_start=game["scheduled_start"],
         source=game["source"],
         round_id=game["broadcast_round_id"],
-        blend_study=dict(standings=game["standings"], scheduled_start=game["scheduled_start"]),
+        blend_study=study,
     )
     root = base / game["id"]
     root.mkdir(exist_ok=True)

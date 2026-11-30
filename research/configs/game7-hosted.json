@@ -3,6 +3,7 @@
   "game": {
     "id": "gukesh-sindarov-game-7",
     "round": "7.1",
+    "tactical_weight": 0.8,
     "white": "14205483",
     "black": "46616543",
     "scheduled_start": "2026-12-02T14:00:00Z",
