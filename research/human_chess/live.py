@@ -1,0 +1,608 @@
+"""Public-feed-relative prospective validation with durable, hash-chained events."""
+
+import fcntl
+import hashlib
+import io
+import json
+import os
+import queue
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import chess
+import chess.engine
+import chess.pgn
+import numpy as np
+import requests
+
+from .data import digest
+from .experiment import outcome_vector, probabilities
+from .features import vectors
+from .model import softmax
+from .policy import MaiaPolicy
+from .timecontrol import initial_clock
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def position_key(fen, moves):
+    return hashlib.sha256(canonical([fen, moves])).hexdigest()
+
+
+def read_events(path):
+    events = []
+    previous = "0" * 64
+    if not Path(path).exists():
+        return events
+    for line in Path(path).open():
+        item = json.loads(line)
+        signature = item.pop("hash")
+        if item["previous"] != previous or hashlib.sha256(canonical(item)).hexdigest() != signature:
+            raise ValueError("Corrupt event ledger; do not overwrite")
+        item["hash"] = signature
+        events.append(item)
+        previous = signature
+    return events
+
+
+class Ledger:
+    def __init__(self, path, session=None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = self.path.open("a")
+        try:
+            fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.events = read_events(path)
+        except Exception:
+            self.file.close()
+            raise
+        self.lock = threading.Lock()
+        self.session = session or uuid.uuid4().hex
+
+    def append(self, kind, **payload):
+        with self.lock:
+            item = dict(
+                seq=len(self.events),
+                session=self.session,
+                kind=kind,
+                utc=datetime.now(timezone.utc).isoformat(),
+                time_ns=time.monotonic_ns(),
+                previous=self.events[-1]["hash"] if self.events else "0" * 64,
+                **payload,
+            )
+            item["hash"] = hashlib.sha256(canonical(item)).hexdigest()
+            self.file.write(json.dumps(item) + "\n")
+            self.file.flush()
+            os.fsync(self.file.fileno())
+            self.events.append(item)
+            return item
+
+    def close(self):
+        self.file.close()
+
+
+def pgn_frames(lines):
+    """PGN stream uses a blank line after complete movetext; keep header separator."""
+    buffer = []
+    movetext = False
+    for line in lines:
+        if isinstance(line, bytes):
+            line = line.decode("utf-8")
+        if line.startswith("[") and movetext:
+            yield "\n".join(buffer) + "\n"
+            buffer = []
+            movetext = False
+        if line.strip():
+            buffer.append(line)
+            if not line.startswith("["):
+                movetext = True
+        elif movetext:
+            yield "\n".join(buffer) + "\n"
+            buffer = []
+            movetext = False
+        elif buffer:
+            buffer.append("")
+        if sum(map(len, buffer)) > 1_000_000:
+            raise ValueError("Oversized PGN frame")
+    if buffer and movetext:
+        yield "\n".join(buffer) + "\n"
+
+
+def snapshot(pgn, bundle):
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    if game is None or game.errors:
+        raise ValueError("Malformed PGN")
+    h = game.headers
+    if (
+        h.get("WhiteFideId") != bundle["expected_white"]
+        or h.get("BlackFideId") != bundle["expected_black"]
+        or h.get("Round", "").split(".")[0] != bundle["expected_round"].split(".")[0]
+    ):
+        raise ValueError("Unexpected players or round")
+    board = game.board()
+    if not board.is_valid() or h.get("Variant", "Standard") != "Standard":
+        raise ValueError("Invalid starting board")
+    return dict(
+        fen=board.fen(),
+        moves=[n.move.uci() for n in game.mainline()],
+        result=h.get("Result", "*"),
+        headers=dict(h),
+        pgn=pgn,
+        pgn_sha256=hashlib.sha256(pgn.encode()).hexdigest(),
+    )
+
+
+class Predictor:
+    def __init__(self, bundle_dir):
+        root = Path(bundle_dir)
+        self.bundle = json.loads((root / "bundle.json").read_text())
+        b = self.bundle
+        if (
+            digest(root / "models.json") != b["models_sha256"]
+            or digest(b["engine_path"]) != b["engine_sha256"]
+        ):
+            raise ValueError("Frozen model or engine changed")
+        self.models = json.loads((root / "models.json").read_text())
+        self.policy = MaiaPolicy(b["checkpoint_dir"], b["policy"]["kind"], b["policy"]["device"])
+        if self.policy.metadata["checkpoint_sha256"] != b["policy"]["checkpoint_sha256"]:
+            raise ValueError("Checkpoint changed")
+        self.engine = chess.engine.SimpleEngine.popen_uci(b["engine_path"])
+        self.engine.configure({"Threads": 1, "Hash": 32})
+
+    def close(self):
+        self.engine.quit()
+
+    def __call__(self, s):
+        b = self.bundle
+        game = chess.pgn.read_game(io.StringIO(s["pgn"]))
+        board = game.board()
+        clocks = [initial_clock(b["time_control"])] * 2
+        for node in game.mainline():
+            side = 0 if board.turn else 1
+            board.push(node.move)
+            clocks[side] = node.clock()
+        if board.is_game_over() or s["result"] != "*":
+            return None
+        side = 0 if board.turn else 1
+        pid = b["expected_white"] if side == 0 else b["expected_black"]
+        opp = b["expected_black"] if side == 0 else b["expected_white"]
+        info = self.engine.analyse(
+            board,
+            chess.engine.Limit(nodes=b["nodes"]),
+            multipv=board.legal_moves.count(),
+            game=object(),
+        )
+        candidates = [
+            dict(move=i["pv"][0].uci(), cp=i["score"].pov(board.turn).score(mate_score=100000))
+            for i in info
+        ]
+        candidates.sort(key=lambda c: (-c["cp"], c["move"]))
+        moves = [c["move"] for c in candidates]
+        if set(moves) != {m.uci() for m in board.legal_moves}:
+            raise ValueError("Incomplete engine candidates")
+        row = dict(
+            player=pid,
+            fen=board.fen(),
+            moves=moves,
+            candidates=candidates,
+            x=vectors(board, candidates, clocks[side]),
+            clock=clocks[side],
+            opponent_clock=clocks[1 - side],
+            own_elo=b["players"][pid]["rating"],
+            opponent_elo=b["players"][opp]["rating"],
+            turn="white" if board.turn else "black",
+            historical_form=b["form"][pid],
+        )
+        row["human_probs"] = self.policy.probabilities(
+            board.fen(), moves, row["own_elo"], row["opponent_elo"]
+        )
+        forecasts = {m: probabilities(row, model).tolist() for m, model in self.models.items()}
+        outcome = b["outcome"]
+        wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
+        return dict(
+            key=position_key(s["fen"], s["moves"]),
+            ply=len(s["moves"]),
+            player=pid,
+            moves=moves,
+            forecasts=forecasts,
+            outcome=dict(zip(outcome["classes"], wdl.tolist())),
+            own_clock=clocks[side],
+            opponent_clock=clocks[1 - side],
+        )
+
+
+def evaluate(events, prediction_mode="live", min_ply=0, player=None):
+    views = [e for e in events if e["kind"] == "snapshot"]
+    if not views:
+        return dict(observed=0, scored=0, missed=0, models={})
+    final = views[-1]
+    initial = len(views[0]["moves"])
+    moves = final["moves"]
+    fen = final["fen"]
+    commits = {e["prediction_seq"]: e for e in events if e["kind"] == "prediction_committed"}
+    predictions = {}
+    for e in events:
+        if e["kind"] == "prediction" and e["seq"] in commits:
+            predictions.setdefault(e["forecast"]["key"], []).append((e, commits[e["seq"]]))
+    totals = {}
+    outcome_scores = []
+    scored = 0
+    missed = 0
+    corrections = 0
+    eligible_total = 0
+    for a, b in zip(views, views[1:]):
+        if b["moves"][: len(a["moves"])] != a["moves"]:
+            corrections += 1
+    for ply in range(max(initial, min_ply), len(moves)):
+        if player is not None:
+            white_moves = chess.Board(fen).turn == chess.WHITE
+            side_white = white_moves != bool(ply % 2)
+            mover = final.get("headers", {}).get("WhiteFideId" if side_white else "BlackFideId")
+            if mover != player:
+                continue
+        eligible_total += 1
+        prefix = moves[:ply]
+        key = position_key(fen, prefix)
+        first = next(
+            (
+                v
+                for v in views
+                if v["fen"] == fen and len(v["moves"]) > ply and v["moves"][:ply] == prefix
+            ),
+            None,
+        )
+        if first:
+            first = min(
+                (
+                    v
+                    for v in views
+                    if v["session"] == first["session"]
+                    and v["fen"] == fen
+                    and len(v["moves"]) > ply
+                    and v["moves"][:ply] == prefix
+                ),
+                key=lambda v: v["received_ns"],
+            )
+        eligible = [
+            (p, c)
+            for p, c in predictions.get(key, [])
+            if first
+            and p.get("mode") == prediction_mode
+            and c["session"] == first["session"]
+            and c["time_ns"] < first["received_ns"]
+        ]
+        if not eligible:
+            missed += 1
+            continue
+        p, c = min(eligible, key=lambda v: v[1]["time_ns"])
+        f = p["forecast"]
+        scored += 1
+        target = f["moves"].index(moves[ply])
+        outcome_class = {"1-0": "white_win", "1/2-1/2": "draw", "0-1": "black_win"}.get(
+            final["result"]
+        )
+        if outcome_class and f.get("outcome"):
+            outcome_probs = f["outcome"]
+            outcome_scores.append(
+                dict(
+                    nll=-float(np.log(max(outcome_probs[outcome_class], 1e-15))),
+                    brier=sum(
+                        (v - float(k == outcome_class)) ** 2 for k, v in outcome_probs.items()
+                    ),
+                )
+            )
+        for name, probs in f["forecasts"].items():
+            order = np.argsort(-np.array(probs), kind="stable")
+            v = totals.setdefault(name, dict(n=0, top1=0, top3=0, nll=0.0))
+            v["n"] += 1
+            v["top1"] += int(order[0] == target)
+            v["top3"] += int(target in order[:3])
+            v["nll"] -= float(np.log(max(probs[target], 1e-15)))
+    for v in totals.values():
+        for field in ("top1", "top3", "nll"):
+            v[field] /= v["n"]
+    return dict(
+        prediction_mode=prediction_mode,
+        observed=eligible_total,
+        min_ply=min_ply,
+        player=player,
+        scored=scored,
+        missed=missed,
+        models=totals,
+        initial_existing_moves=initial,
+        final_result=final["result"],
+        corrections=corrections,
+        outcome_diagnostics=(
+            dict(
+                n=len(outcome_scores),
+                mean_nll=float(np.mean([r["nll"] for r in outcome_scores])),
+                mean_brier=float(np.mean([r["brier"] for r in outcome_scores])),
+                caveat="Repeated forecasts of one game result; not independent samples or a calibration test.",
+            )
+            if outcome_scores
+            else None
+        ),
+        qualification=(
+            "Predictions durably recorded before first observation on this public feed in the same recording session; not board-time proof."
+            if prediction_mode == "live"
+            else "Offline replay or preflight only; not prospective validation."
+        ),
+    )
+
+
+def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
+    root = Path(bundle_dir)
+    bundle = json.loads((root / "bundle.json").read_text())
+    out = Path(output)
+    out.mkdir(parents=True, exist_ok=True)
+    ledger = Ledger(out / "events.jsonl")
+    bundle_hash = digest(root / "bundle.json")
+    if any(
+        e["kind"] == "session_start" and e.get("bundle_sha256") != bundle_hash
+        for e in ledger.events
+    ):
+        ledger.close()
+        raise ValueError("Output ledger belongs to a different frozen bundle")
+    stop = threading.Event()
+    updates = queue.Queue(maxsize=1)
+    ledger.append(
+        "session_start",
+        mode=mode,
+        bundle_sha256=digest(root / "bundle.json"),
+        source=source or bundle["source"],
+        runtime_hashes={
+            name: digest(Path(__file__).parent / name)
+            for name in ["live.py", "features.py", "experiment.py", "policy.py"]
+        },
+    )
+    deadline = time.monotonic() + max_seconds
+
+    publish_lock = threading.Lock()
+    last_hash = [None]
+    last_moves = [None]
+
+    def publish(frame, received, origin="stream"):
+        try:
+            value = snapshot(frame, bundle)
+        except ValueError as error:
+            ledger.append("rejected_snapshot", reason=str(error))
+            return
+        with publish_lock:
+            if stop.is_set():
+                return
+            if (
+                origin == "backup"
+                and last_moves[0] is not None
+                and len(value["moves"]) < len(last_moves[0])
+                and last_moves[0][: len(value["moves"])] == value["moves"]
+            ):
+                ledger.append("stale_snapshot", origin=origin, pgn_sha256=value["pgn_sha256"])
+                return
+            if value["pgn_sha256"] == last_hash[0]:
+                return
+            last_hash[0] = value["pgn_sha256"]
+            last_moves[0] = value["moves"]
+            record = ledger.append("snapshot", received_ns=received, origin=origin, **value)
+            if updates.full():
+                try:
+                    updates.get_nowait()
+                except queue.Empty:
+                    pass
+            updates.put_nowait(record)
+            if value["result"] != "*":
+                stop.set()
+
+    def backup():
+        # One public export seeds the scheduled game. A slow fallback catches
+        # stream stalls; duplicate snapshots are suppressed before inference.
+        url = (
+            "https://lichess.org/api/broadcast/round/"
+            + bundle["round_id"]
+            + ".pgn?comments=false&clocks=true"
+        )
+        while not stop.is_set() and time.monotonic() < deadline:
+            wait = 30
+            try:
+                response = requests.get(url, timeout=(10, 20))
+                response.raise_for_status()
+                for frame in pgn_frames(response.text.splitlines()):
+                    if not stop.is_set():
+                        publish(frame, time.monotonic_ns(), origin="backup")
+            except requests.RequestException as error:
+                ledger.append("backup_error", error=type(error).__name__)
+                if error.response is not None and error.response.status_code == 429:
+                    try:
+                        wait = max(wait, float(error.response.headers.get("Retry-After", "60")))
+                    except ValueError:
+                        wait = 60
+            except Exception as error:
+                ledger.append("backup_error", error=type(error).__name__, message=str(error)[:200])
+            stop.wait(min(wait, max(deadline - time.monotonic(), 0)))
+
+    def collector():
+        delay = 2
+        while not stop.is_set() and time.monotonic() < deadline:
+            try:
+                with requests.get(
+                    source or bundle["source"],
+                    stream=True,
+                    timeout=(15, 90),
+                    headers={"User-Agent": "HumanChessResearch/0.3 public-feed-validation"},
+                ) as response:
+                    response.raise_for_status()
+                    delay = 2
+                    for frame in pgn_frames(response.iter_lines(chunk_size=1)):
+                        received = time.monotonic_ns()
+                        if stop.is_set():
+                            break
+                        publish(frame, received)
+                        if stop.is_set():
+                            break
+            except requests.RequestException as e:
+                ledger.append("feed_error", error=type(e).__name__)
+                retry = getattr(e, "response", None)
+                wait = delay
+                if retry is not None and retry.status_code == 429:
+                    try:
+                        wait = max(wait, float(retry.headers.get("Retry-After", "60")))
+                    except ValueError:
+                        wait = 60
+                stop.wait(min(wait, max(deadline - time.monotonic(), 0)))
+                delay = min(delay * 2, 60)
+            except Exception as e:
+                ledger.append("collector_error", error=type(e).__name__, message=str(e)[:200])
+                stop.set()
+
+    worker = threading.Thread(target=collector, daemon=True)
+    worker.start()
+    fallback = threading.Thread(target=backup, daemon=True)
+    fallback.start()
+    predictor = None
+    seen = {e["forecast"]["key"] for e in ledger.events if e["kind"] == "prediction"}
+    try:
+        predictor = Predictor(root)
+        while not stop.is_set() and time.monotonic() < deadline:
+            try:
+                s = updates.get(timeout=min(2, max(deadline - time.monotonic(), 0.01)))
+            except queue.Empty:
+                continue
+            key = position_key(s["fen"], s["moves"])
+            if key in seen:
+                continue
+            forecast = predictor(s)
+            if forecast:
+                prediction = ledger.append(
+                    "prediction", mode=mode, snapshot_seq=s["seq"], forecast=forecast
+                )
+                # This marker is stamped only AFTER forecast probabilities have been fsynced.
+                ledger.append("prediction_committed", prediction_seq=prediction["seq"])
+                seen.add(key)
+                (out / "summary.json").write_text(
+                    json.dumps(evaluate(list(ledger.events)), indent=2)
+                )
+    except KeyboardInterrupt:
+        ledger.append("interrupted")
+    finally:
+        stop.set()
+        if predictor:
+            predictor.close()
+        # The collector may block awaiting network input; it is daemonized. Its writes
+        # are guarded; leave file open until it exits rather than racing a close.
+        worker.join(timeout=0.2)
+        fallback.join(timeout=0.2)
+        ledger.append("session_end", mode=mode)
+        report = evaluate(list(ledger.events), prediction_mode=mode)
+        (out / "summary.json").write_text(json.dumps(report, indent=2))
+        if not worker.is_alive() and not fallback.is_alive():
+            ledger.close()
+    return report
+
+
+def rehearse(bundle_dir, pgn_path, output, positions=20, as_of=None, history_path=None):
+    """Prefix-only offline rehearsal; never eligible as prospective evidence."""
+    if as_of is None or history_path is None:
+        raise ValueError(
+            "Retrospective validation requires an explicit as-of date and history source"
+        )
+    out = Path(output)
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "events.jsonl").exists():
+        raise ValueError("Use a fresh rehearsal output directory")
+    ledger = Ledger(out / "events.jsonl")
+    predictor = Predictor(bundle_dir)
+    with open(pgn_path) as src:
+        source_game = chess.pgn.read_game(src)
+    if source_game is None or source_game.errors:
+        raise ValueError("Malformed rehearsal game")
+    predictor.bundle = dict(
+        predictor.bundle,
+        expected_white=source_game.headers["WhiteFideId"],
+        expected_black=source_game.headers["BlackFideId"],
+    )
+    nodes = list(source_game.mainline())
+    prefix = chess.pgn.Game()
+    prefix.headers.update(source_game.headers)
+    prefix.headers["Result"] = "*"
+    prefix.headers["Round"] = predictor.bundle["expected_round"]
+    # Rehearsal may have opposite colours; preserve identities in a separate local bundle.
+    # The board and clock prefixes are reconstructed directly and no future moves
+    # are supplied to the predictor. The source file remains available for scoring.
+    predictor.bundle["form"] = retrospective_form(predictor.bundle, history_path, as_of)
+    node = prefix
+
+    def view():
+        text = str(prefix)
+        return dict(
+            fen=prefix.board().fen(),
+            moves=[n.move.uci() for n in prefix.mainline()],
+            result=prefix.headers.get("Result", "*"),
+            headers=dict(prefix.headers),
+            pgn=text,
+            pgn_sha256=hashlib.sha256(text.encode()).hexdigest(),
+        )
+
+    try:
+        ledger.append("session_start", mode="replay", source_sha256=digest(pgn_path))
+        first = view()
+        ledger.append("snapshot", received_ns=time.monotonic_ns(), **first)
+        durations = []
+        for observed in nodes[:positions]:
+            before = view()
+            start = time.monotonic()
+            forecast = predictor(before)
+            if forecast:
+                event = ledger.append("prediction", mode="replay", forecast=forecast)
+                ledger.append("prediction_committed", prediction_seq=event["seq"])
+                durations.append(time.monotonic() - start)
+            node = node.add_variation(observed.move)
+            node.comment = observed.comment
+            ledger.append("snapshot", received_ns=time.monotonic_ns(), **view())
+        if positions is None or positions >= len(nodes):
+            prefix.headers["Result"] = source_game.headers.get("Result", "*")
+            ledger.append("snapshot", received_ns=time.monotonic_ns(), **view())
+        result = evaluate(ledger.events, prediction_mode="replay")
+        result["after_first_8_moves"] = evaluate(
+            ledger.events, prediction_mode="replay", min_ply=16
+        )
+        result["by_player"] = {
+            pid: evaluate(ledger.events, prediction_mode="replay", player=pid)
+            for pid in predictor.bundle["players"]
+        }
+        result["mean_prediction_seconds"] = sum(durations) / len(durations) if durations else None
+        result["max_prediction_seconds"] = max(durations) if durations else None
+        result["prospective_scored"] = evaluate(ledger.events)["scored"]
+        result["validation_as_of"] = as_of
+        result["history_sha256"] = digest(history_path)
+        result["form_context"] = predictor.bundle["form"]
+        result["original_round"] = source_game.headers.get("Round")
+        result["models_sha256"] = predictor.bundle["models_sha256"]
+        (out / "summary.json").write_text(json.dumps(result, indent=2))
+        return result
+    finally:
+        predictor.close()
+        ledger.close()
+
+
+def retrospective_form(bundle, history_path, as_of):
+    """Reconstruct prior-date form without using the held-out game's result."""
+    from datetime import date
+
+    from .history import prior_form
+
+    date.fromisoformat(as_of)
+    history = [json.loads(s) for s in open(history_path)]
+    history.extend(bundle.get("prior_match_games", []))
+    seen = set()
+    eligible = []
+    for g in history:
+        if g["date"] >= as_of or g.get("id") in seen:
+            continue
+        seen.add(g.get("id"))
+        eligible.append(g)
+    forms = prior_form(eligible + [dict(date=as_of, players=list(bundle["players"]), headers={})])
+    return {pid: forms[(as_of, pid)] for pid in bundle["players"]}

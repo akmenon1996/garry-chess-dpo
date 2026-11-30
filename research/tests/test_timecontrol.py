@@ -73,3 +73,13 @@ def test_all_invalid_entrypoints(value):
     assert initial_clock(value) is None
     assert classify_control(value) == "unknown"
     assert moves_to_control(value, 1) is None
+
+
+def test_zero_additional_time_rest_stage():
+    assert parse_control("40/7200:0+10") == [
+        dict(moves=40, seconds=7200, increment=0),
+        dict(moves=None, seconds=0, increment=10),
+    ]
+    assert classify_control("40/7200:0+10") == "classical"
+    assert parse_control("40/7200:0+0") is None
+    assert parse_control("0+10") is None
