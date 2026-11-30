@@ -24,6 +24,7 @@ from .experiment import outcome_vector, probabilities
 from .features import vectors
 from .model import softmax
 from .policy import MaiaPolicy
+from .sequence_eval import add_window, committed_rollouts, timely_lines
 from .timecontrol import initial_clock
 
 
@@ -411,6 +412,8 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None, include_dec
         if e["kind"] == "prediction" and e["seq"] in commits:
             predictions.setdefault(e["forecast"]["key"], []).append((e, commits[e["seq"]]))
     totals = {}
+    sequence_scores = {}
+    rollouts = committed_rollouts(events)
     outcome_scores = []
     scored = 0
     missed = 0
@@ -459,11 +462,13 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None, include_dec
             and c["time_ns"] < first["received_ns"]
         ]
         if not eligible:
+            add_window(sequence_scores, moves[ply:ply + 5], [])
             missed += 1
             decisions.append(dict(ply=ply, status="unscored", reason="late_or_missing", models={}))
             continue
         p, c = min(eligible, key=lambda v: v[1]["time_ns"])
         f = p["forecast"]
+        add_window(sequence_scores, moves[ply:ply + 5], timely_lines(rollouts[p["seq"]], c, first))
         scored += 1
         target = f["moves"].index(moves[ply])
         decision = dict(ply=ply, status="scored", prediction_seq=p["seq"], models={})
@@ -504,6 +509,7 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None, include_dec
         scored=scored,
         missed=missed,
         models=totals,
+        sequence_scores=sequence_scores,
         primary_model=primary_model,
         primary_metrics=totals.get(primary_model),
         initial_existing_moves=initial,
@@ -574,6 +580,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "signals.py",
                 "adaptive.py",
                 "blend.py",
+                "sequence_eval.py",
                 "persona.py",
                 "phase.py",
                 "progressive.py",
