@@ -1,0 +1,48 @@
+import os
+import threading
+import time
+
+import chess
+import pytest
+from human_chess.live import Ledger, read_events
+from human_chess.progressive import EngineWorker
+
+
+@pytest.mark.skipif(not os.environ.get("STOCKFISH"), reason="Real engine required")
+def test_progressive_engine_versions_are_independent_committed_and_after_reveal(tmp_path):
+    ledger = Ledger(tmp_path / "events.jsonl")
+    stop = threading.Event()
+    board = chess.Board()
+    moves = [m.uci() for m in board.legal_moves]
+    s = dict(fen=board.fen(), moves=[])
+    f = dict(
+        key="root",
+        ply=0,
+        moves=moves,
+        forecasts={"dsc-150m": [1 / len(moves)] * len(moves)},
+        primary_model="dsc-150m",
+    )
+    ledger.append("prediction", forecast=f)
+    ledger.append("prediction_committed", prediction_seq=0)
+    ledger.append("snapshot", fen=board.fen(), moves=["e2e4"])
+    w = EngineWorker(os.environ["STOCKFISH"], ledger, stop, budgets=[(2000, 0.1), (5000, 0.2)])
+    try:
+        w.set_current("root")
+        w.submit(s, f, 0)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if len([e for e in ledger.events if e["kind"] == "analysis_committed"]) == 2:
+                break
+            time.sleep(0.03)
+        events = list(ledger.events)
+        assert len([e for e in events if e["kind"] == "analysis_committed"]) == 2
+        values = [e["data"] for e in events if e["kind"] == "analysis"]
+        assert [v["search"]["version"] for v in values] == [1, 2]
+        assert all(v["search"]["after_reveal"] for v in values)
+        assert values[-1]["search"]["status"] == "budget_complete"
+        assert f["forecasts"]["dsc-150m"] == [1 / len(moves)] * len(moves)
+    finally:
+        stop.set()
+        w.close()
+        ledger.close()
+    assert len(read_events(tmp_path / "events.jsonl")) >= 7

@@ -130,11 +130,20 @@ def project(events, bundle_hash, mode="live", status="running"):
     commits = {e["prediction_seq"]: e for e in events if e["kind"] == "prediction_committed"}
     current_key = position_key(latest["fen"], latest["moves"])
     analysis_commits = {e["analysis_seq"]: e for e in events if e["kind"] == "analysis_committed"}
-    analyses = {
-        e["prediction_seq"]: (e, analysis_commits[e["seq"]])
-        for e in events
-        if e["kind"] == "analysis" and e["seq"] in analysis_commits
-    }
+    analyses = {}
+    timelines = {}
+    for e in events:
+        if e['kind'] != 'analysis' or e['seq'] not in analysis_commits:
+            continue
+        pid=e['prediction_seq']
+        previous=analyses.get(pid)
+        merged=dict(previous[0]['data'] if previous else {},**e['data'])
+        if e['data'].get('engine_options'):
+            timelines.setdefault(pid,[]).append(dict(committed_at=analysis_commits[e['seq']]['utc'],
+                search=e['data'].get('search'),engine_budget=e['data'].get('engine_budget'),
+                options=[{k:v for k,v in o.items() if k!='pv'} for o in e['data']['engine_options']]))
+        merged['engine_history']=timelines.get(pid,[])[-16:]
+        analyses[pid]=(dict(e,data=merged),analysis_commits[e['seq']])
     commentary_commits = {
         e["commentary_seq"] for e in events if e["kind"] == "commentary_committed"
     }
@@ -188,6 +197,8 @@ def project(events, bundle_hash, mode="live", status="running"):
             else None,
             prediction_seq=event["seq"],
             outcome=outcome_view(f, commit["utc"]),
+            adaptive_context=f.get('adaptive_context'),
+            persona_context=f.get('persona_context'),
         )
         extra = analyses.get(event["seq"])
         if extra:

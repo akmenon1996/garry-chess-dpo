@@ -159,6 +159,18 @@ class Predictor:
             if b.get("primary_model") != spec["spec"]["name"]:
                 raise ValueError("Primary model designation differs from checkpoint")
         self.human_history = None
+        self.personas = None
+        self.adaptive_model = None
+        for variable,attribute in [('CHESS_PERSONAS','personas'),('CHESS_ADAPTIVE_MODEL','adaptive_model')]:
+            path=os.environ.get(variable)
+            if path:
+                try:
+                    value=json.loads(Path(path).read_text())
+                    if value.get('schema_version')!=1 or value.get('cutoff','9999')>b['cutoff']:
+                        raise ValueError('Experimental context extends beyond frozen cutoff')
+                    setattr(self,attribute,value)
+                except (OSError,ValueError,KeyError):
+                    pass
         history_path = os.environ.get("CHESS_HUMAN_HISTORY")
         if history_path:
             try:
@@ -243,10 +255,7 @@ class Predictor:
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
         from .signals import export_signals
 
-        try:
-            signal_packet = export_signals(row, self.models, forecasts, b)
-        except Exception:
-            signal_packet = None  # Optional inspection must not suppress a primary forecast.
+        signal_packet = None
         human_context = None
         if self.human_history:
             from .human_history import lookup
@@ -255,7 +264,38 @@ class Predictor:
                 human_context = lookup(self.human_history, s, b, row["clock"])
             except (ValueError, KeyError, TypeError):
                 pass
+        adaptive_context = None
+        persona_context = None
+        if self.personas:
+            try:
+                from .persona import context as player_context
+                persona_context=player_context(self.personas,s['fen'],s['moves'],pid,b['cutoff'])
+                if human_context:
+                    own=persona_context['personal'];pop=persona_context['population']
+                    for uci, facts in human_context['facts'].items():
+                        facts.append(dict(id='opening_familiarity',
+                            text=f"This exact move order appears in {pop['n']} recorded classical games; the player's prior sample contains {own['n']} visits and {own['moves'].get(uci,0)} choices of {board.san(chess.Move.from_uci(uci))}. Familiarity may support preparation, but does not establish it.",
+                            source='player_history',sources=[dict(url=self.personas['source'],date=self.personas['cutoff'])],inference=True))
+                if self.adaptive_model and b.get('primary_model') in forecasts:
+                    from .adaptive import prepare, predict
+                    prepared=prepare(board,moves,forecasts[b['primary_model']],candidates,persona_context,clocks[side],clocks[1-side])
+                    for name,kind in [('adaptive-persona','adaptive'),('human-persona','human')]:
+                        p,details=predict(prepared,self.adaptive_model,pid,kind)
+                        forecasts[name]=p.tolist()
+                        if kind=='adaptive':adaptive_context=details
+                # Keep full count tables private; the public view gets compact coverage only.
+                persona_context={k:v for k,v in persona_context.items() if k not in ['personal','population','style']}
+            except (ValueError,KeyError,TypeError):
+                pass
+        try:
+            signal_packet = export_signals(row, self.models, forecasts, b)
+            signal_packet['adaptive_context'] = adaptive_context
+            signal_packet['persona_context'] = persona_context
+        except Exception:
+            signal_packet = None
         return dict(
+            adaptive_context=adaptive_context,
+            persona_context=persona_context,
             human_context=human_context,
             signals=signal_packet,
             key=position_key(s["fen"], s["moves"]),
@@ -423,6 +463,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         ledger.close()
         raise ValueError("Output ledger belongs to a different frozen bundle")
     stop = threading.Event()
+    deep_engine = None
     updates = queue.Queue(maxsize=1)
     ledger.append(
         "session_start",
@@ -444,6 +485,10 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "commentary.py",
                 "human_history.py",
                 "signals.py",
+                "adaptive.py",
+                "persona.py",
+                "phase.py",
+                "progressive.py",
             ]
         },
     )
@@ -475,6 +520,8 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
             last_hash[0] = value["pgn_sha256"]
             last_moves[0] = value["moves"]
             record = ledger.append("snapshot", received_ns=received, origin=origin, **value)
+            if deep_engine:
+                deep_engine.set_current(position_key(value['fen'],value['moves']))
             if updates.full():
                 try:
                     updates.get_nowait()
@@ -558,6 +605,9 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
     seen = {e["forecast"]["key"] for e in ledger.events if e["kind"] == "prediction"}
     try:
         predictor = Predictor(root)
+        if os.environ.get('CHESS_PROGRESSIVE_ENGINE') == '1':
+            from .progressive import EngineWorker
+            deep_engine = EngineWorker(bundle['engine_path'],ledger,stop,mode)
         while not stop.is_set() and time.monotonic() < deadline:
             try:
                 s = updates.get(timeout=min(2, max(deadline - time.monotonic(), 0.01)))
@@ -574,6 +624,9 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 # This marker is stamped only AFTER forecast probabilities have been fsynced.
                 ledger.append("prediction_committed", prediction_seq=prediction["seq"])
                 seen.add(key)
+                if deep_engine:
+                    deep_engine.set_current(key)
+                    deep_engine.submit(s,forecast,prediction['seq'])
                 extra = None
                 if getattr(predictor, "challenger", None) is not None and updates.empty():
                     from .lookahead import analyze
@@ -584,6 +637,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                             s,
                             forecast,
                             is_current=lambda: updates.empty() and not stop.is_set(),
+                            include_engine=deep_engine is None,
                         )
                         if extra:
                             record = ledger.append(
@@ -602,6 +656,8 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         ledger.append("interrupted")
     finally:
         stop.set()
+        if deep_engine:
+            deep_engine.close()
         if predictor:
             predictor.close()
         # The collector may block awaiting network input; it is daemonized. Its writes
@@ -617,6 +673,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
             not worker.is_alive()
             and not fallback.is_alive()
             and (not commentator or not commentator.thread.is_alive())
+            and (not deep_engine or not deep_engine.thread.is_alive())
         ):
             ledger.close()
     return report

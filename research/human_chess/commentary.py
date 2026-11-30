@@ -141,6 +141,7 @@ def grounded(board, ranked, analysis=None, human_context=None):
         if personal:
             preferred = [
                 "personal_repertoire",
+                "opening_familiarity",
                 "match_situation",
                 "familiar_after_loss",
                 "recent_same_choice",

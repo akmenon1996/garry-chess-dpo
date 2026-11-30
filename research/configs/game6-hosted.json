@@ -13,5 +13,20 @@
     "path": "data/commentary/player-history.json",
     "url": "https://github.com/akmenon1996/garry-chess-dpo/releases/download/human-context-game6-v1/player-history-2026-11-30.json",
     "sha256": "84e9c26e221cfeb40fce048d363fd90fd62f07c3aae3d33f7f18ff5b1bd04bf9"
-  }
+  },
+  "progressive_engine": true,
+  "experimental_artifacts": [
+    {
+      "path": "data/commentary/personas.json",
+      "url": "https://github.com/akmenon1996/garry-chess-dpo/releases/download/adaptive-lab-2026-11-30/personas.json",
+      "sha256": "c92058517ee3dc8af7ef0f7f060dc998a1d761d5579ac5ce04024688143148fe",
+      "variable": "CHESS_PERSONAS"
+    },
+    {
+      "path": "data/commentary/adaptive-model.json",
+      "url": "https://github.com/akmenon1996/garry-chess-dpo/releases/download/adaptive-lab-2026-11-30/adaptive-model.json",
+      "sha256": "d9067a29cc46761fcf0a46996e6c8dd2920569bb0cf8f678ed29d7bb02949c52",
+      "variable": "CHESS_ADAPTIVE_MODEL"
+    }
+  ]
 }

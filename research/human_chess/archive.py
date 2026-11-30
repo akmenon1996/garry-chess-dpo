@@ -125,11 +125,14 @@ def documents(events, state):
                 ("engine_analysis", "engine_options", "stockfish"),
                 ("conditional_rollout", "lines", "dsc-150m"),
             ]:
+                if field not in extra['data']:
+                    continue
                 doc = dict(
                     base(event, position_id),
                     kind=kind,
                     model=model,
                     data=extra["data"].get(field, []),
+                    search=extra['data'].get('search'),
                     budget=extra["data"].get("engine_budget")
                     if kind == "engine_analysis"
                     else dict(
