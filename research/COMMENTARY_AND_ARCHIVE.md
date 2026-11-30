@@ -29,3 +29,11 @@ The public Cloudflare Site continues reading sanitized R2 projections. MongoDB a
 - Never print connection strings, database passwords, driver error messages or environment dumps. Logs contain safe error class names only.
 - Restrict Atlas network access to the runner's egress IP. Standard hosted runners change IP; automate temporary IP access entries using a project-scoped Atlas service account before enabling uninterrupted Atlas ingestion. Avoid opening all IP addresses as a workaround.
 - Rotate ingestion access by creating a replacement restricted user, updating the GitHub secret through secure input, validating a hosted smoke, then revoking the old user. Refresh the waiting workflow snapshot after code/address changes. No secrets belong in source, artifacts, browser bundles or shared memory.
+
+# Signals lab
+
+The public lab exports each predecision all-legal-move probability distribution, all 18 manual input features, original engine scores/ranks, clock/form/profile context, entropy/effective-choice summaries, and exact additive comparator logits/weights/temperature. A separate table exposes normalized WDL inputs and weights. These manual features describe the older comparator models; no neural attribution for DSC is claimed.
+
+Signal export is optional and cannot suppress a primary forecast. Only explicit predecision fields are included: observed result/next-move targets and local paths are excluded. MongoDB stores an immutable input-signals evaluation for each commitment. The authenticated private checkpoint uploader extracts only committed signal packets into separate immutable R2 documents; the public historical signal endpoint returns those packets, never the raw checkpoint. The latest state includes only the current full packet, keeping the history view compact. Missing historical packets remain unavailable.
+
+The engine panel's human-likelihood value and legal-move rank come from the frozen DSC distribution for that exact position. They are not a binary test of whether a human can find a move, a calibrated difficulty score, or a player-specific attribution.
