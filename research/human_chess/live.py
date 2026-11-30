@@ -188,7 +188,12 @@ class Predictor:
             game=object(),
         )
         candidates = [
-            dict(move=i["pv"][0].uci(), cp=i["score"].pov(board.turn).score(mate_score=100000))
+            dict(
+                move=i["pv"][0].uci(),
+                cp=i["score"].pov(board.turn).score(mate_score=100000),
+                mate=i["score"].pov(board.turn).mate(),
+                depth=i.get("depth"),
+            )
             for i in info
         ]
         candidates.sort(key=lambda c: (-c["cp"], c["move"]))
@@ -224,7 +229,14 @@ class Predictor:
             forecasts[b["primary_model"]] = self.challenger.probabilities(position, moves)
         outcome = b["outcome"]
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
+        from .signals import export_signals
+
+        try:
+            signal_packet = export_signals(row, self.models, forecasts, b)
+        except Exception:
+            signal_packet = None  # Optional inspection must not suppress a primary forecast.
         return dict(
+            signals=signal_packet,
             key=position_key(s["fen"], s["moves"]),
             ply=len(s["moves"]),
             player=pid,
@@ -408,6 +420,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "lookahead.py",
                 "public_state.py",
                 "commentary.py",
+                "signals.py",
             ]
         },
     )

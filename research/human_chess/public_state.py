@@ -95,6 +95,7 @@ def project(events, bundle_hash, mode="live", status="running"):
         outcome_forecast=None,
         pregame_outcome=None,
         analysis=None,
+        signals=None,
         summary=dict(observed=0, scored=0, missed=0, models={}),
     )
     if not views:
@@ -178,6 +179,9 @@ def project(events, bundle_hash, mode="live", status="running"):
             if ply < len(latest["moves"])
             else None,
             before_fen=before.fen(),
+            signal_ref=dict(archive_id=events[0]["session"], key=f["key"])
+            if f.get("signals")
+            else None,
             prediction_seq=event["seq"],
             outcome=outcome_view(f, commit["utc"]),
         )
@@ -200,6 +204,7 @@ def project(events, bundle_hash, mode="live", status="running"):
             )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")
+            state["signals"] = f.get("signals")
     cursor = chess.Board(latest["fen"])
     by_prediction = {e["prediction_seq"]: e for e in state["history"]}
     for ply, uci in enumerate(latest["moves"]):

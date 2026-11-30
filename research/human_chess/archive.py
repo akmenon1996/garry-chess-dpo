@@ -98,6 +98,15 @@ def documents(events, state):
                 )
                 doc["_id"] = fingerprint([archive_id, event["seq"], model, "move"])
                 result["evaluations"].append(doc)
+            if f.get("signals"):
+                doc = dict(
+                    base(event, position_id),
+                    model="pipeline",
+                    kind="input_signals",
+                    data=f["signals"],
+                )
+                doc["_id"] = fingerprint([archive_id, event["seq"], "signals"])
+                result["evaluations"].append(doc)
             if f.get("outcome"):
                 doc = dict(
                     base(event, position_id),
