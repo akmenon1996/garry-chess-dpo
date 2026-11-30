@@ -35,11 +35,11 @@ jobs:
         run: |
           if [ "$MODEL" = 'toby' ]; then
             python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-            python -m pip install numpy==1.26.4 python-chess requests
+            python -m pip install numpy==1.26.4 python-chess requests zstandard
           else
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
             python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
-            python -m pip install 'numpy>=2,<3' python-chess requests huggingface_hub
+            python -m pip install 'numpy>=2,<3' python-chess requests zstandard huggingface_hub
             python -m pip install --no-deps git+https://github.com/y0mingzhang/allie@53e4de8fe256ffe8734a5ff1cb334854c4e1cdf4
             python -m pip install 'allie-fast @ git+https://github.com/y0mingzhang/allie@53e4de8fe256ffe8734a5ff1cb334854c4e1cdf4#subdirectory=rust/allie-fast'
           fi
