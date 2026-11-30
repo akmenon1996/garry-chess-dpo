@@ -30,7 +30,7 @@ def options(board, infos, forecast):
             continue
         score = item["score"].white()
         uci = pv[0]["uci"]
-        if any(o['uci']==uci for o in result):
+        if any(o["uci"] == uci for o in result):
             continue
         result.append(
             dict(
@@ -83,14 +83,32 @@ class EngineWorker:
                         "analysis_error", error="AnalysisQueueFull", prediction_seq=prediction_seq
                     )
                     return
+                committed = {
+                    e["analysis_seq"]
+                    for e in self.ledger.events
+                    if e["kind"] == "analysis_committed"
+                }
+                previous = [
+                    e["data"]
+                    for e in self.ledger.events
+                    if e["kind"] == "analysis"
+                    and e["seq"] in committed
+                    and e.get("prediction_seq") == prediction_seq
+                    and e.get("data", {}).get("search")
+                ]
+                latest = previous[-1] if previous else None
+                prior_search = latest["search"] if latest else {}
+                stage = max(
+                    0, prior_search.get("stage", 0) - int(prior_search.get("interrupted", False))
+                )
                 self.tasks[prediction_seq] = dict(
                     snapshot=snapshot,
                     forecast=forecast,
-                    stage=0,
-                    version=0,
-                    previous=None,
+                    stage=stage,
+                    version=prior_search.get("version", 0),
+                    previous=latest["engine_options"][0] if latest else None,
                     game=object(),
-                    complete=False,
+                    complete=stage >= len(self.budgets),
                 )
             if self.active and self.active[0] != self.current:
                 self.active[2]["preempted"] = True
@@ -136,7 +154,7 @@ class EngineWorker:
         started = time.monotonic()
         collected = {}
         iterations = {}
-        multipv = min(5,board.legal_moves.count())
+        multipv = min(5, board.legal_moves.count())
         interrupted = False
         with engine.analysis(
             board,
@@ -148,9 +166,14 @@ class EngineWorker:
                 task["preempted"] = False
                 self.active = (f["key"], search, task)
             for info in search:
-                if info.get("pv") and "score" in info and not info.get('lowerbound') and not info.get('upperbound'):
+                if (
+                    info.get("pv")
+                    and "score" in info
+                    and not info.get("lowerbound")
+                    and not info.get("upperbound")
+                ):
                     collected[info.get("multipv", 1)] = info
-                    iterations.setdefault(info.get('depth',0),{})[info.get('multipv',1)]=info
+                    iterations.setdefault(info.get("depth", 0), {})[info.get("multipv", 1)] = info
                 with self.condition:
                     priority_waiting = any(
                         not t["complete"] and t["forecast"]["key"] == self.current and t is not task
@@ -166,8 +189,8 @@ class EngineWorker:
             with self.condition:
                 self.active = None
         interrupted = interrupted or task.pop("preempted", False)
-        complete=[d for d,vs in iterations.items() if len(vs)==multipv]
-        coherent=iterations[max(complete)] if complete else collected
+        complete = [d for d, vs in iterations.items() if len(vs) == multipv]
+        coherent = iterations[max(complete)] if complete else collected
         values = options(board, list(coherent.values()), f)
         if values:
             task["version"] += 1

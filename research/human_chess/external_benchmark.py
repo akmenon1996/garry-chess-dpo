@@ -114,6 +114,7 @@ class TobyStandard:
 
 class Allie:
     def __init__(self, cache):
+        cache.mkdir(parents=True,exist_ok=True)
         if shutil.disk_usage(cache).free < 22_000_000_000:
             raise RuntimeError("InsufficientDiskForAllie")
         mem = Path("/proc/meminfo")
@@ -188,7 +189,7 @@ def main():
             p = policy.probabilities(row["position"], row["moves"])
             elapsed = time.monotonic() - tick
             r = {k: row[k] for k in ["game_id", "date", "player", "ply", "phase"]}
-            r['target']=row['target']
+            r["target"] = row["target"]
             baseline.append(dict(r, **score(row["moves"], row["human"], row["target"])))
             records.append(
                 dict(

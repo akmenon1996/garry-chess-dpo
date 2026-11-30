@@ -62,11 +62,11 @@ def setup(config):
     target.write_bytes(binary)
     target.chmod(0o755)
     history = config.get("human_history")
-    for artifact in config.get('experimental_artifacts',[]):
+    for artifact in config.get("experimental_artifacts", []):
         try:
-            verified_download(artifact['url'],artifact['path'],artifact['sha256'])
-        except (OSError,ValueError,requests.RequestException) as error:
-            print(json.dumps(dict(experimental_status='unavailable',error=type(error).__name__)))
+            verified_download(artifact["url"], artifact["path"], artifact["sha256"])
+        except (OSError, ValueError, requests.RequestException) as error:
+            print(json.dumps(dict(experimental_status="unavailable", error=type(error).__name__)))
     if history:
         try:
             verified_download(history["url"], history["path"], history["sha256"])
@@ -99,14 +99,14 @@ def run(config, output, seconds, mode="live"):
     if not token or not endpoint.startswith("https://"):
         raise ValueError("Hosted publisher configuration missing")
     root = Path(config["bundle_dir"])
-    for variable in ['CHESS_PERSONAS','CHESS_ADAPTIVE_MODEL']:
-        os.environ.pop(variable,None)
-    for artifact in config.get('experimental_artifacts',[]):
-        if artifact.get('variable') not in ['CHESS_PERSONAS','CHESS_ADAPTIVE_MODEL']:
-            raise ValueError('Unexpected experimental environment target')
-        if Path(artifact['path']).exists() and digest(artifact['path'])==artifact['sha256']:
-            os.environ[artifact['variable']]=artifact['path']
-    os.environ['CHESS_PROGRESSIVE_ENGINE']='1' if config.get('progressive_engine') else '0'
+    for variable in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+        os.environ.pop(variable, None)
+    for artifact in config.get("experimental_artifacts", []):
+        if artifact.get("variable") not in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+            raise ValueError("Unexpected experimental environment target")
+        if Path(artifact["path"]).exists() and digest(artifact["path"]) == artifact["sha256"]:
+            os.environ[artifact["variable"]] = artifact["path"]
+    os.environ["CHESS_PROGRESSIVE_ENGINE"] = "1" if config.get("progressive_engine") else "0"
     history = config.get("human_history")
     if history and Path(history["path"]).exists() and digest(history["path"]) == history["sha256"]:
         os.environ["CHESS_HUMAN_HISTORY"] = history["path"]

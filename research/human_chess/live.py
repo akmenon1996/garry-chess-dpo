@@ -161,15 +161,22 @@ class Predictor:
         self.human_history = None
         self.personas = None
         self.adaptive_model = None
-        for variable,attribute in [('CHESS_PERSONAS','personas'),('CHESS_ADAPTIVE_MODEL','adaptive_model')]:
-            path=os.environ.get(variable)
+        for variable, attribute in [
+            ("CHESS_PERSONAS", "personas"),
+            ("CHESS_ADAPTIVE_MODEL", "adaptive_model"),
+        ]:
+            path = os.environ.get(variable)
             if path:
                 try:
-                    value=json.loads(Path(path).read_text())
-                    if value.get('schema_version')!=1 or value.get('cutoff','9999')>b['cutoff']:
-                        raise ValueError('Experimental context extends beyond frozen cutoff')
-                    setattr(self,attribute,value)
-                except (OSError,ValueError,KeyError):
+                    value = json.loads(Path(path).read_text())
+                    if (
+                        value.get("schema_version") != 1
+                        or value.get("cutoff", "9999") > b["cutoff"]
+                    ):
+                        raise ValueError("Experimental context extends beyond frozen cutoff")
+                    setattr(self, attribute, value)
+                    setattr(self, attribute + "_sha256", digest(path))
+                except (OSError, ValueError, KeyError):
                     pass
         history_path = os.environ.get("CHESS_HUMAN_HISTORY")
         if history_path:
@@ -269,40 +276,77 @@ class Predictor:
         if self.personas:
             try:
                 from .persona import context as player_context
-                persona_context=player_context(self.personas,s['fen'],s['moves'],pid,b['cutoff'])
+
+                persona_context = player_context(
+                    self.personas, s["fen"], s["moves"], pid, b["cutoff"]
+                )
                 if human_context:
-                    own=persona_context['personal'];pop=persona_context['population']
-                    for uci, facts in human_context['facts'].items():
-                        facts.append(dict(id='opening_familiarity',
-                            text=f"This exact move order appears in {pop['n']} recorded classical games; the player's prior sample contains {own['n']} visits and {own['moves'].get(uci,0)} choices of {board.san(chess.Move.from_uci(uci))}. Familiarity may support preparation, but does not establish it.",
-                            source='player_history',sources=[dict(url=self.personas['source'],date=self.personas['cutoff'])],inference=True))
-                if self.adaptive_model and b.get('primary_model') in forecasts:
+                    own = persona_context["personal"]
+                    pop = persona_context["population"]
+                    for uci, facts in human_context["facts"].items():
+                        facts.append(
+                            dict(
+                                id="opening_familiarity",
+                                text=f"This exact move order appears in {pop['n']} recorded classical games; the player's prior sample contains {own['n']} visits and {own['moves'].get(uci, 0)} choices of {board.san(chess.Move.from_uci(uci))}. Familiarity may support preparation, but does not establish it.",
+                                source="player_history",
+                                sources=[
+                                    dict(url=self.personas["source"], date=self.personas["cutoff"])
+                                ],
+                                inference=True,
+                            )
+                        )
+                if self.adaptive_model and b.get("primary_model") in forecasts:
                     from .adaptive import prepare, predict
-                    prepared=prepare(board,moves,forecasts[b['primary_model']],candidates,persona_context,clocks[side],clocks[1-side])
-                    for name,kind in [('adaptive-persona','adaptive'),('human-persona','human')]:
-                        p,details=predict(prepared,self.adaptive_model,pid,kind)
-                        forecasts[name]=p.tolist()
-                        if kind=='adaptive':adaptive_context=details
+
+                    prepared = prepare(
+                        board,
+                        moves,
+                        forecasts[b["primary_model"]],
+                        candidates,
+                        persona_context,
+                        clocks[side],
+                        clocks[1 - side],
+                    )
+                    for name, kind in [
+                        ("adaptive-persona", "adaptive"),
+                        ("human-persona", "human"),
+                    ]:
+                        p, details = predict(prepared, self.adaptive_model, pid, kind)
+                        forecasts[name] = p.tolist()
+                        if kind == "adaptive":
+                            adaptive_context = dict(
+                                details,
+                                persona_artifact_sha256=self.personas_sha256,
+                                model_artifact_sha256=self.adaptive_model_sha256,
+                            )
                 # Keep full count tables private; the public view gets compact coverage only.
-                persona_context={k:v for k,v in persona_context.items() if k not in ['personal','population','style']}
-            except (ValueError,KeyError,TypeError):
+                persona_context = {
+                    k: v
+                    for k, v in persona_context.items()
+                    if k not in ["personal", "population", "style"]
+                }
+                persona_context["artifact_sha256"] = self.personas_sha256
+            except (ValueError, KeyError, TypeError):
                 pass
         try:
             signal_packet = export_signals(row, self.models, forecasts, b)
-            signal_packet['adaptive_context'] = adaptive_context
-            signal_packet['persona_context'] = persona_context
+            signal_packet["adaptive_context"] = adaptive_context
+            signal_packet["persona_context"] = persona_context
             if adaptive_context:
-                signal_packet['adaptive_components']=dict(
-                    feature_names=self.adaptive_model['feature_names'],
-                    feature_values=prepared['x'].tolist(),
-                    shared_weights=self.adaptive_model['weights'],
-                    player_weights=self.adaptive_model['profiles'].get(pid,[0.]*len(self.adaptive_model['weights'])),
-                    gate_names=self.adaptive_model['gate_names'],
-                    gate_features=prepared['gate'].tolist(),
-                    gate_weights=self.adaptive_model['gate'],
-                    human_policy=prepared['human'].tolist(),
-                    engine_temperature=self.adaptive_model['engine_temperature'],
-                    engine_loss_cp=prepared['loss'].tolist())
+                signal_packet["adaptive_components"] = dict(
+                    feature_names=self.adaptive_model["feature_names"],
+                    feature_values=prepared["x"].tolist(),
+                    shared_weights=self.adaptive_model["weights"],
+                    player_weights=self.adaptive_model["profiles"].get(
+                        pid, [0.0] * len(self.adaptive_model["weights"])
+                    ),
+                    gate_names=self.adaptive_model["gate_names"],
+                    gate_features=prepared["gate"].tolist(),
+                    gate_weights=self.adaptive_model["gate"],
+                    human_policy=prepared["human"].tolist(),
+                    engine_temperature=self.adaptive_model["engine_temperature"],
+                    engine_loss_cp=prepared["loss"].tolist(),
+                )
         except Exception:
             signal_packet = None
         return dict(
@@ -533,7 +577,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
             last_moves[0] = value["moves"]
             record = ledger.append("snapshot", received_ns=received, origin=origin, **value)
             if deep_engine:
-                deep_engine.set_current(position_key(value['fen'],value['moves']))
+                deep_engine.set_current(position_key(value["fen"], value["moves"]))
             if updates.full():
                 try:
                     updates.get_nowait()
@@ -617,9 +661,31 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
     seen = {e["forecast"]["key"] for e in ledger.events if e["kind"] == "prediction"}
     try:
         predictor = Predictor(root)
-        if os.environ.get('CHESS_PROGRESSIVE_ENGINE') == '1':
+        if os.environ.get("CHESS_PROGRESSIVE_ENGINE") == "1":
             from .progressive import EngineWorker
-            deep_engine = EngineWorker(bundle['engine_path'],ledger,stop,mode)
+
+            deep_engine = EngineWorker(bundle["engine_path"], ledger, stop, mode)
+            snapshots = {e["seq"]: e for e in ledger.events if e["kind"] == "snapshot"}
+            committed = {
+                e["prediction_seq"] for e in ledger.events if e["kind"] == "prediction_committed"
+            }
+            latest = snapshots[max(snapshots)] if snapshots else None
+            if latest:
+                deep_engine.set_current(position_key(latest["fen"], latest["moves"]))
+            # Resume bounded optional work from the durable ledger, never replace a forecast.
+            for old in list(ledger.events):
+                if (
+                    old["kind"] == "prediction"
+                    and old["seq"] in committed
+                    and old.get("snapshot_seq") in snapshots
+                ):
+                    if latest and (
+                        old["forecast"]["ply"] > len(latest["moves"])
+                        or old["forecast"]["key"]
+                        != position_key(latest["fen"], latest["moves"][: old["forecast"]["ply"]])
+                    ):
+                        continue
+                    deep_engine.submit(snapshots[old["snapshot_seq"]], old["forecast"], old["seq"])
         while not stop.is_set() and time.monotonic() < deadline:
             try:
                 s = updates.get(timeout=min(2, max(deadline - time.monotonic(), 0.01)))
@@ -638,7 +704,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 seen.add(key)
                 if deep_engine:
                     deep_engine.set_current(key)
-                    deep_engine.submit(s,forecast,prediction['seq'])
+                    deep_engine.submit(s, forecast, prediction["seq"])
                 extra = None
                 if getattr(predictor, "challenger", None) is not None and updates.empty():
                     from .lookahead import analyze

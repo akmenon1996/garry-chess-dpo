@@ -201,15 +201,28 @@ def public_view(artifact):
         for p in artifact["profiles"].values()
         if p["games"]
     ]
-    for p in result['profiles']:
-        p['games']=[dict(g,opening_family=g['opening'].split(': ',1)[0]+': '+g['opening'].split(': ',1)[-1].split(':',1)[0]) for g in p['games']]
-        families={}
-        for game in p['games']:
-            label=game['opening_family']
-            family=families.setdefault(label,dict(name=label.split(': ',1)[-1],color=game['color'],n=0,win=0,draw=0,loss=0))
-            family['n']+=1
-            family[game['result']]+=1
-        p['opening_families']=families
+    for p in result["profiles"]:
+        p["games"] = [
+            dict(
+                g,
+                opening_family=g["opening"].split(": ", 1)[0]
+                + ": "
+                + g["opening"].split(": ", 1)[-1].split(":", 1)[0],
+            )
+            for g in p["games"]
+        ]
+        families = {}
+        for game in p["games"]:
+            label = game["opening_family"]
+            family = families.setdefault(
+                label,
+                dict(
+                    name=label.split(": ", 1)[-1], color=game["color"], n=0, win=0, draw=0, loss=0
+                ),
+            )
+            family["n"] += 1
+            family[game["result"]] += 1
+        p["opening_families"] = families
     result["model_inputs"] = [
         dict(
             name="Opening familiarity by colour and exact move order",

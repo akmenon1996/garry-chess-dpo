@@ -46,3 +46,47 @@ def test_progressive_engine_versions_are_independent_committed_and_after_reveal(
         w.close()
         ledger.close()
     assert len(read_events(tmp_path / "events.jsonl")) >= 7
+
+
+@pytest.mark.skipif(not os.environ.get("STOCKFISH"), reason="Real engine required")
+def test_resume_uses_only_committed_stage_and_keeps_versions_monotonic(tmp_path):
+    ledger = Ledger(tmp_path / "resume.jsonl")
+    stop = threading.Event()
+    board = chess.Board()
+    moves = [m.uci() for m in board.legal_moves]
+    f = dict(
+        key="root",
+        ply=0,
+        moves=moves,
+        forecasts={"dsc-150m": [1 / len(moves)] * len(moves)},
+        primary_model="dsc-150m",
+    )
+    prior = dict(
+        search=dict(stage=1, version=1, interrupted=False),
+        engine_options=[dict(uci="e2e4", san="e4", white_cp=10, white_mate=None)],
+    )
+    a = ledger.append("analysis", prediction_seq=100, data=prior)
+    ledger.append("analysis_committed", analysis_seq=a["seq"])
+    ledger.append(
+        "analysis",
+        prediction_seq=100,
+        data=dict(prior, search=dict(stage=2, version=99, interrupted=False)),
+    )
+    w = EngineWorker(os.environ["STOCKFISH"], ledger, stop, budgets=[(2000, 0.1), (5000, 0.2)])
+    try:
+        w.set_current("root")
+        w.submit(dict(fen=board.fen(), moves=[]), f, 100)
+        deadline = time.monotonic() + 8
+        while (
+            time.monotonic() < deadline
+            and len([e for e in ledger.events if e["kind"] == "analysis_committed"]) < 2
+        ):
+            time.sleep(0.03)
+        committed = {e["analysis_seq"] for e in ledger.events if e["kind"] == "analysis_committed"}
+        last = [e for e in ledger.events if e["kind"] == "analysis" and e["seq"] in committed][-1]
+        assert last["data"]["search"]["version"] == 2
+        assert last["data"]["search"]["stage"] == 2
+    finally:
+        stop.set()
+        w.close()
+        ledger.close()
