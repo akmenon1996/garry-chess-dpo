@@ -57,3 +57,32 @@ Sources: [October forecast corpus](https://github.com/akmenon1996/garry-chess-dp
 [Amsterdam organizer standings](https://aco.toernooien.swissgambit.live/2026/standing/A/),
 [Amsterdam schedule](https://mychess.events/event/amsterdam-chess-open-2026/),
 [FIDE match schedule](https://worldchampionship.fide.com/schedule).
+
+## Tactical reranker
+
+The Game 7 recorder also commits a learned reranking of the DSC distribution.
+For each legal move, multiply its DSC probability by
+`exp(-weight * loss_in_pawns)` and normalize across legal moves. Loss is the
+gap from Stockfish's best score for the side to move, clipped at 20 pawns.
+It uses the same 100,000-node all-legal scoring already computed before each
+move. A six-value grid selected weight 0.8 by log loss on the 112 Atyrau
+decisions. No new input is needed, and the upstream weights are frozen.
+
+| Development replay | DSC top one | Reranker top one | DSC top three | Reranker top three | DSC log loss | Reranker log loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Amsterdam, 64 decisions | 31 | 33 | 54 | 56 | 1.346 | 1.352 |
+| Championship Games 1–3, 236 decisions | 145 | 150 | 209 | 212 | 1.041 | 0.967 |
+| Championship Game 6, 50 decisions | 24 | 28 | 41 | 42 | 1.388 | 1.194 |
+
+The Games 1–3 replay uses the Game 6 bundle's pinned DSC checkpoint and
+Stockfish 19 binary at the frozen node budget. Stockfish and the network receive
+the PGN prefix through the previous move only. The five extra first-choice
+hits all came in Game 3. The 50/50 mix hit 149 first choices and 215 top-three
+choices in these three games, with 1.239 log loss. Game 6 was already inspected
+when developing the reranker. Game 7 provides the prospective comparison.
+The match room defaults to the reranker when available. The recorded DSC
+baseline and its multi-move rollouts remain available for comparisons.
+
+Broadcast sources: [Game 1](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-1/xLgOJ6cb),
+[Game 2](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-2/L3j03TZq),
+[Game 3](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-3/fnmEB1kH).

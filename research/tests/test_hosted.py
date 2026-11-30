@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import zipfile
+from datetime import datetime
 from types import SimpleNamespace
 
 import chess
@@ -152,6 +153,12 @@ def test_frozen_archive_cannot_escape_directory(tmp_path, monkeypatch):
 def test_checkpoint_is_durable_before_public_state_advances(tmp_path, monkeypatch):
     from human_chess.hosted import run
 
+    class RecordingWindow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 14, tzinfo=tz)
+
+    monkeypatch.setattr("human_chess.hosted.datetime", RecordingWindow)
     root = tmp_path / "bundle"
     root.mkdir()
     raw = b"{}"

@@ -6,11 +6,25 @@ from math import isfinite
 import numpy as np
 
 FIXED_BLEND = "dsc-stockfish-50"
+TACTICAL_RERANKER = "dsc-tactical"
 
 
 def blend(human, engine, engine_weight=0.5):
     """Mix two probability distributions in the same legal-move order."""
     return (1 - engine_weight) * np.asarray(human) + engine_weight * np.asarray(engine)
+
+
+def evaluation_loss(cp):
+    """Return the mover's score loss for each legal move, in pawns."""
+    cp = np.asarray(cp, dtype=float)
+    return np.clip(cp.max() - cp, 0, 2000) / 100
+
+
+def tactical_rerank(human, loss, weight):
+    """Reduce a move's human-policy weight in proportion to engine score loss."""
+    human = np.asarray(human, dtype=float)
+    adjusted = np.maximum(human, 1e-15) * np.exp(-weight * np.asarray(loss))
+    return adjusted / adjusted.sum()
 
 
 def pressure_context(standings, player, scheduled_start):

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .blend import blend, pressure_context
+from .blend import blend, evaluation_loss, pressure_context, tactical_rerank
 from .challenger_metrics import score, summarize
 from .model import softmax
 
@@ -19,7 +19,8 @@ def prepare(row, engine_temperature):
     if set(moves) != set(by_move):
         raise ValueError("Engine and human legal moves differ")
     cp = np.asarray([by_move[move] for move in moves], dtype=float)
-    engine = softmax(-np.clip(cp.max() - cp, 0, 2000) / (100 * engine_temperature))
+    loss = evaluation_loss(cp)
+    engine = softmax(-loss / engine_temperature)
     score(moves, human, row["target"])
     human_best = sorted(human, reverse=True)
     engine_best = sorted(cp, reverse=True)
@@ -32,7 +33,7 @@ def prepare(row, engine_temperature):
         float(clock is None),
         min(row["ply"] / 80, 1),
     ]
-    return human, engine, features
+    return human, engine, features, loss
 
 
 def fit(rows):
@@ -49,6 +50,18 @@ def fit(rows):
         gradient = x.T @ ((human - engine) / p * alpha * (1 - alpha)) / len(x)
         weights -= 0.1 * (gradient + 0.02 * weights)
     return weights
+
+
+def fit_tactical_weight(training):
+    """Fit the bounded penalty on earlier decisions by log loss."""
+    candidates = (0.0, 0.05, 0.1, 0.2, 0.4, 0.8)
+    def loss(weight):
+        nll = 0.0
+        for row in training:
+            p = tactical_rerank(row["human"], row["loss"], weight)
+            nll -= np.log(max(p[row["target_index"]], 1e-15))
+        return nll
+    return min(candidates, key=loss)
 
 
 def gate(features, weights):
@@ -87,7 +100,7 @@ def evaluate(corpus, events, standings=None, test_events=(), engine_temperature=
         date.fromisoformat(row["date"])
         row["event"] = events[row["game_id"]]
         game_events.add(row["event"])
-        row["human"], row["engine"], row["features"] = prepare(row, engine_temperature)
+        row["human"], row["engine"], row["features"], row["loss"] = prepare(row, engine_temperature)
         row["target_index"] = row["moves"].index(row["target"])
         if snapshot := standings.get(row["game_id"]):
             if date.fromisoformat(snapshot["scheduled_start"][:10]).isoformat() != row["date"]:
@@ -109,9 +122,12 @@ def evaluate(corpus, events, standings=None, test_events=(), engine_temperature=
     if max(r["date"] for r in train) >= min(r["date"] for r in test):
         raise ValueError("Training events must end before held-out events begin")
     weights = fit(train)
+    tactical_weight = fit_tactical_weight(train)
+    models["tactical_reranker"] = lambda row: tactical_rerank(row["human"], row["loss"], tactical_weight)
     models["position_gate"] = lambda r: blend(r["human"], r["engine"], gate(r["features"], weights))
     result = dict(scope="chronological_event_holdout", train_events=len(game_events - test_events),
-                  test_events=len(test_events), results=report(test, models), pressure={})
+                  test_events=len(test_events), tactical_weight=tactical_weight,
+                  results=report(test, models), pressure={})
     for kind in ("match", "table"):
         training = [r for r in train if r.get("pressure", {}).get("kind") == kind]
         testing = [r for r in test if r.get("pressure", {}).get("kind") == kind]

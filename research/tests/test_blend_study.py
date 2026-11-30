@@ -5,7 +5,7 @@ import chess
 import numpy as np
 import pytest
 
-from human_chess.blend import FIXED_BLEND, blend, pressure_context
+from human_chess.blend import FIXED_BLEND, blend, evaluation_loss, pressure_context, tactical_rerank
 from human_chess.blend_study import evaluate
 from human_chess.data import digest
 from human_chess.hosted import load_config, recording_bundle
@@ -31,6 +31,7 @@ def test_game_seven_bundle_and_projection(tmp_path, monkeypatch):
     derived = json.loads((root / "bundle.json").read_text())
     assert derived["round_id"] == "OZYNuhhF"
     assert derived["expected_white"] == "14205483"
+    assert derived["blend_study"]["tactical_weight"] == 0.8
     context = pressure_context(game["standings"], game["black"], game["scheduled_start"])
     assert context["score_margin"] == -2
     assert context["rounds_remaining"] == 8
@@ -76,8 +77,18 @@ def test_gate_and_standings_are_evaluated_on_same_event_holdout():
                              candidates=[dict(move=moves[1], cp=50), dict(move=moves[0], cp=0)]))
     result = evaluate(rows, events, snapshots, ["test"])
     assert result["pressure"]["table"]["status"] == "insufficient_standings"
+    assert result["results"]["tactical_reranker"]["overall"]["n"] == 2
     match = result["pressure"]["match"]
     assert match["with_standings"]["overall"]["n"] == match["without_standings"]["overall"]["n"] == 2
     assert np.isfinite(match["with_standings"]["overall"]["nll"])
     with pytest.raises(ValueError, match="Training events"):
         evaluate(rows, events, snapshots, ["train"])
+
+def test_tactical_reranker_can_change_the_first_choice():
+    human = [0.60, 0.35, 0.05]
+    loss = evaluation_loss([0, 100, -50])
+    reranked = tactical_rerank(human, loss, 0.8)
+    assert reranked.argmax() == 1
+    assert np.all(reranked > 0)
+    assert reranked.sum() == pytest.approx(1.0)
+    assert tactical_rerank(human, loss, 0) == pytest.approx(human)
