@@ -1,0 +1,19 @@
+name: Research pipeline
+on:
+  push:
+    paths: ['research/**', '.github/workflows/research.yml']
+  pull_request:
+    paths: ['research/**', '.github/workflows/research.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r research/requirements.txt
+      - run: python -m pytest tests -q
+        working-directory: research
