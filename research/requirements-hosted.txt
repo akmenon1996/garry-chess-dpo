@@ -1,0 +1,2 @@
+-r requirements-challengers.txt
+-r requirements-policy.txt

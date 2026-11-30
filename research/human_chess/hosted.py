@@ -1,0 +1,203 @@
+"""Portable hosted setup and outbound public dashboard publisher."""
+
+import argparse
+import hashlib
+import json
+import os
+import tarfile
+import threading
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import requests
+
+from .data import digest
+from .live import read_events, run_live
+from .public_state import project
+
+
+def verified_download(url, destination, sha):
+    target = Path(destination)
+    if target.exists() and digest(target) == sha:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    response = requests.get(url, timeout=(20, 180))
+    response.raise_for_status()
+    if hashlib.sha256(response.content).hexdigest() != sha:
+        raise ValueError("Downloaded artifact fingerprint differs")
+    temporary = target.with_suffix(target.suffix + ".partial")
+    temporary.write_bytes(response.content)
+    temporary.replace(target)
+
+
+def setup(config):
+    root = Path(config["bundle_dir"])
+    root.mkdir(parents=True, exist_ok=True)
+    archive = root / "frozen.zip"
+    verified_download(config["bundle_url"], archive, config["archive_sha256"])
+    with zipfile.ZipFile(archive) as zipped:
+        if set(zipped.namelist()) != {"bundle.json", "models.json"}:
+            raise ValueError("Unexpected frozen archive contents")
+        for name in ["bundle.json", "models.json"]:
+            (root / name).write_bytes(zipped.read(name))
+    if digest(root / "bundle.json") != config["bundle_sha256"]:
+        raise ValueError("Bundle fingerprint differs")
+    b = json.loads((root / "bundle.json").read_text())
+    if digest(root / "models.json") != b["models_sha256"]:
+        raise ValueError("Legacy comparator fingerprint differs")
+    engine = config["engine"]
+    path = root / "stockfish.tar.gz"
+    verified_download(engine["url"], path, engine["archive_sha256"])
+    with tarfile.open(path) as tar:
+        stream = tar.extractfile(engine["member"])
+        if stream is None:
+            raise ValueError("Missing engine executable")
+        binary = stream.read()
+    if hashlib.sha256(binary).hexdigest() != b["engine_sha256"]:
+        raise ValueError("Engine executable fingerprint differs")
+    target = Path(b["engine_path"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(binary)
+    target.chmod(0o755)
+    from chessds_dsc.registry import fetch, resolve
+
+    from .policy import MaiaPolicy
+
+    fetch(resolve("dsc-150m"), cache_dir_=Path(b["challenger"]["cache_dir"]) / "dsc")
+    policy = MaiaPolicy(b["checkpoint_dir"], b["policy"]["kind"], "cpu")
+    if policy.metadata["checkpoint_sha256"] != b["policy"]["checkpoint_sha256"]:
+        raise ValueError("Legacy Maia checkpoint fingerprint differs")
+    return dict(
+        setup="verified", primary_model=b["primary_model"], bundle_sha256=config["bundle_sha256"]
+    )
+
+
+def run(config, output, seconds, mode="live"):
+    if mode == "live":
+        end = datetime.fromisoformat("2026-11-30T23:00:00+00:00")
+        seconds = min(seconds, int((end - datetime.now(UTC)).total_seconds()))
+        if seconds <= 0:
+            return dict(status="recording_window_passed")
+    token = os.environ.get("CHESS_PUBLISH_TOKEN")
+    endpoint = os.environ.get("CHESS_SITE_URL", "").rstrip("/")
+    if not token or not endpoint.startswith("https://"):
+        raise ValueError("Hosted publisher configuration missing")
+    root = Path(config["bundle_dir"])
+    if digest(root / "bundle.json") != config["bundle_sha256"]:
+        raise ValueError("Hosted bundle changed")
+    stop = threading.Event()
+    failures = []
+    path = Path(output) / "events.jsonl"
+
+    if mode == "live":
+        response = requests.get(
+            endpoint + "/api/checkpoint",
+            headers={"Authorization": "Bearer " + token},
+            timeout=(10, 30),
+        )
+        if response.status_code != 404:
+            response.raise_for_status()
+            raw = response.content
+            if hashlib.sha256(raw).hexdigest() != response.headers.get("x-ledger-sha256"):
+                raise ValueError("Remote checkpoint digest differs")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            recovered = path.with_suffix(".recovered")
+            recovered.write_bytes(raw)
+            saved = read_events(recovered)
+            if any(
+                e["kind"] == "session_start" and e.get("bundle_sha256") != config["bundle_sha256"]
+                for e in saved
+            ):
+                raise ValueError("Remote checkpoint belongs to a different frozen bundle")
+            local = read_events(path)
+            if not local or saved[-1]["seq"] > local[-1]["seq"]:
+                recovered.replace(path)
+            else:
+                recovered.unlink()
+
+    def publish(status="running"):
+        events = read_events(path)
+        if not events:
+            return False
+        value = project(events, config["bundle_sha256"], mode, status)
+        response = requests.post(
+            endpoint + "/api/update",
+            json=value,
+            headers={"Authorization": "Bearer " + token},
+            timeout=(10, 20),
+        )
+        response.raise_for_status()
+        if mode == "live":
+            checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
+            response = requests.post(
+                endpoint + "/api/checkpoint",
+                data=checkpoint,
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/x-ndjson",
+                    "x-ledger-sha256": hashlib.sha256(checkpoint).hexdigest(),
+                },
+                timeout=(10, 30),
+            )
+            response.raise_for_status()
+        return True
+
+    def updater():
+        while not stop.wait(5):
+            try:
+                publish()
+            except (ValueError, OSError, requests.RequestException) as error:
+                failures.append(type(error).__name__)
+                if len(failures) == 1 or len(failures) % 12 == 0:
+                    print(
+                        json.dumps(dict(publisher_error=type(error).__name__, count=len(failures))),
+                        flush=True,
+                    )
+
+    thread = threading.Thread(target=updater, daemon=True)
+    thread.start()
+    result = None
+    try:
+        result = run_live(root, output, seconds, mode=mode)
+        return result
+    finally:
+        stop.set()
+        thread.join(timeout=25)
+        status = (
+            "completed"
+            if result and result.get("final_result") in ["1-0", "0-1", "1/2-1/2"]
+            else "handoff"
+            if mode == "live"
+            else "preflight"
+        )
+        if (
+            mode == "live"
+            and datetime.now(UTC) >= datetime.fromisoformat("2026-11-30T22:59:00+00:00")
+            and status == "handoff"
+        ):
+            status = "stopped"
+        if result is None:
+            status = "error"
+        # A preflight must verify the entire authenticated hosted publishing path.
+        if not publish(status):
+            raise ValueError("No durable events available to publish")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("config")
+    p.add_argument("action", choices=["setup", "run"])
+    p.add_argument("--out", default="data/hosted/session")
+    p.add_argument("--seconds", type=int, default=19000)
+    p.add_argument("--mode", choices=["live", "preflight"], default="live")
+    a = p.parse_args()
+    config = json.loads(Path(a.config).read_text())
+    if a.seconds < 1:
+        p.error("seconds must be positive")
+    value = setup(config) if a.action == "setup" else run(config, a.out, a.seconds, a.mode)
+    print(json.dumps(value))
+
+
+if __name__ == "__main__":
+    main()

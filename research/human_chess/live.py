@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import chess
@@ -70,7 +70,7 @@ class Ledger:
                 seq=len(self.events),
                 session=self.session,
                 kind=kind,
-                utc=datetime.now(timezone.utc).isoformat(),
+                utc=datetime.now(UTC).isoformat(),
                 time_ns=time.monotonic_ns(),
                 previous=self.events[-1]["hash"] if self.events else "0" * 64,
                 **payload,
@@ -148,6 +148,16 @@ class Predictor:
         ):
             raise ValueError("Frozen model or engine changed")
         self.models = json.loads((root / "models.json").read_text())
+        self.challenger = None
+        if b.get("challenger"):
+            from .challenger_policies import load_policy
+
+            spec = b["challenger"]
+            self.challenger = load_policy(spec["spec"], spec["cache_dir"], spec["device"])
+            if self.challenger.metadata["checkpoint_sha256"] != spec["checkpoint_sha256"]:
+                raise ValueError("Frozen primary checkpoint changed")
+            if b.get("primary_model") != spec["spec"]["name"]:
+                raise ValueError("Primary model designation differs from checkpoint")
         self.policy = MaiaPolicy(b["checkpoint_dir"], b["policy"]["kind"], b["policy"]["device"])
         if self.policy.metadata["checkpoint_sha256"] != b["policy"]["checkpoint_sha256"]:
             raise ValueError("Checkpoint changed")
@@ -202,6 +212,13 @@ class Predictor:
             board.fen(), moves, row["own_elo"], row["opponent_elo"]
         )
         forecasts = {m: probabilities(row, model).tolist() for m, model in self.models.items()}
+        if self.challenger is not None:
+            position = dict(
+                initial_fen=game.board().fen(), prefix=s["moves"], fen=board.fen(),
+                white_elo=b["players"][b["expected_white"]]["rating"],
+                black_elo=b["players"][b["expected_black"]]["rating"], format="classical",
+            )
+            forecasts[b["primary_model"]] = self.challenger.probabilities(position, moves)
         outcome = b["outcome"]
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
         return dict(
@@ -210,13 +227,19 @@ class Predictor:
             player=pid,
             moves=moves,
             forecasts=forecasts,
-            outcome=dict(zip(outcome["classes"], wdl.tolist())),
+            primary_model=b.get("primary_model", "hybrid"),
+            outcome=dict(zip(outcome["classes"], wdl.tolist(), strict=True)),
             own_clock=clocks[side],
             opponent_clock=clocks[1 - side],
         )
 
 
 def evaluate(events, prediction_mode="live", min_ply=0, player=None):
+    primaries = {e["primary_model"] for e in events
+                 if e["kind"] == "session_start" and e.get("primary_model")}
+    if len(primaries) > 1:
+        raise ValueError("Cannot mix primary models in one evaluation")
+    primary_model = next(iter(primaries), None)
     views = [e for e in events if e["kind"] == "snapshot"]
     if not views:
         return dict(observed=0, scored=0, missed=0, models={})
@@ -235,7 +258,7 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
     missed = 0
     corrections = 0
     eligible_total = 0
-    for a, b in zip(views, views[1:]):
+    for a, b in zip(views, views[1:], strict=False):
         if b["moves"][: len(a["moves"])] != a["moves"]:
             corrections += 1
     for ply in range(max(initial, min_ply), len(moves)):
@@ -314,6 +337,8 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
         scored=scored,
         missed=missed,
         models=totals,
+        primary_model=primary_model,
+        primary_metrics=totals.get(primary_model),
         initial_existing_moves=initial,
         final_result=final["result"],
         corrections=corrections,
@@ -354,10 +379,11 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         "session_start",
         mode=mode,
         bundle_sha256=digest(root / "bundle.json"),
+        primary_model=bundle.get("primary_model", "hybrid"),
         source=source or bundle["source"],
         runtime_hashes={
             name: digest(Path(__file__).parent / name)
-            for name in ["live.py", "features.py", "experiment.py", "policy.py"]
+            for name in ["live.py", "features.py", "experiment.py", "policy.py", "challenger_policies.py"]
         },
     )
     deadline = time.monotonic() + max_seconds
@@ -547,7 +573,8 @@ def rehearse(bundle_dir, pgn_path, output, positions=20, as_of=None, history_pat
         )
 
     try:
-        ledger.append("session_start", mode="replay", source_sha256=digest(pgn_path))
+        ledger.append("session_start", mode="replay", source_sha256=digest(pgn_path),
+                      primary_model=predictor.bundle.get("primary_model", "hybrid"))
         first = view()
         ledger.append("snapshot", received_ns=time.monotonic_ns(), **first)
         durations = []
