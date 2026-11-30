@@ -60,6 +60,20 @@ def test_preflight_never_claims_prospective_scores(tmp_path):
     journal.close()
 
 
+def test_current_card_keeps_the_same_compact_persona_context_as_history(tmp_path):
+    journal,uncommitted=ledger(tmp_path,'preflight')
+    forecast=dict(uncommitted['forecast'],adaptive_context={'engine_weight':.35,'human_weight':.65},
+                  persona_context={'player_id':'1','prior_games':36,'cutoff':'2026-11-30'})
+    p=journal.append('prediction',mode='preflight',forecast=forecast)
+    journal.append('prediction_committed',prediction_seq=p['seq'])
+    state=project(journal.events,'frozen','preflight','preflight')
+    assert state['current_prediction']['adaptive_context']==state['history'][0]['adaptive_context']
+    assert state['current_prediction']['persona_context']==state['history'][0]['persona_context']
+    assert state['current_prediction']['adaptive_context']['engine_weight']==.35
+    assert state['current_prediction']['persona_context']['prior_games']==36
+    journal.close()
+
+
 def test_progressive_projection_merges_rollouts_and_only_committed_search_versions(tmp_path):
     journal, p = ledger(tmp_path, "preflight")
     journal.append("prediction_committed", prediction_seq=p["seq"])
