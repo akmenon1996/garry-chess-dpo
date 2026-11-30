@@ -102,6 +102,12 @@ def analyze(predictor, snapshot, forecast, is_current=lambda: True):
         game=object(),
     )
     options = []
+    primary = forecast["forecasts"][b["primary_model"]]
+    human_order = np.argsort(-np.asarray(primary), kind="stable")
+    human_ranks = {
+        forecast["moves"][int(index)]: rank + 1 for rank, index in enumerate(human_order)
+    }
+    human_probs = dict(zip(forecast["moves"], primary, strict=True))
     for item in info:
         current = board.copy()
         pv = []
@@ -117,6 +123,11 @@ def analyze(predictor, snapshot, forecast, is_current=lambda: True):
             options.append(
                 dict(
                     uci=pv[0]["uci"],
+                    human_probability=float(human_probs[pv[0]["uci"]]),
+                    human_rank=human_ranks[pv[0]["uci"]],
+                    legal_move_count=len(forecast["moves"]),
+                    human_model=b["primary_model"],
+                    human_likelihood_caveat="Generic human-policy likelihood; not calibrated player-specific feasibility.",
                     san=pv[0]["san"],
                     pv=pv,
                     white_cp=white_score.score(),

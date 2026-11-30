@@ -99,6 +99,12 @@ def move_facts(board, uci, analysis=None):
         )
     for rank, option in enumerate((analysis or {}).get("engine_options", []), 1):
         if option["uci"] == uci:
+            if option.get("human_rank") is not None:
+                add(
+                    "human_likelihood",
+                    f"DSC-150M ranks this move {option['human_rank']} among {option['legal_move_count']} legal choices.",
+                    "human_policy",
+                )
             add(
                 "engine",
                 f"Stockfish ranks this move {rank} among its searched choices.",

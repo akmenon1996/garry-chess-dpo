@@ -100,4 +100,7 @@ def test_engine_pv_evaluations_are_from_white_and_bounded():
     result = analyze(predictor, dict(fen=board.fen(), moves=[]), forecast)
     option = result["engine_options"][0]
     assert option["white_cp"] == -42 and option["white_mate"] is None
+    assert option["human_probability"] == pytest.approx(1 / 20)
+    assert option["human_rank"] == moves.index("e2e4") + 1
+    assert option["legal_move_count"] == 20 and option["human_model"] == "dsc-150m"
     assert [p["san"] for p in option["pv"]] == ["e4", "e5"]
