@@ -61,6 +61,7 @@ jobs:
         working-directory: research
         run: python -m human_chess.hosted configs/game6-hosted.json setup
       - name: Run recorder and public publisher
+        id: record
         if: steps.gate.outputs.allowed == 'true'
         working-directory: research
         env:
@@ -78,13 +79,14 @@ jobs:
         env:
           RUN_MODE: ${{ steps.gate.outputs.mode }}
           ALLOWED: ${{ steps.gate.outputs.allowed }}
+          RECORD_OUTCOME: ${{ steps.record.outcome }}
         run: |
           python - <<'PY'
           import os,json
           from pathlib import Path
           p=Path('research/data/hosted/session/summary.json')
           summary=json.loads(p.read_text()) if p.exists() else {}
-          need=os.environ.get('ALLOWED')=='true' and os.environ.get('RUN_MODE')=='live' and summary.get('final_result') not in ['1-0','0-1','1/2-1/2']
+          need=os.environ.get('ALLOWED')=='true' and os.environ.get('RUN_MODE')=='live' and (summary.get('final_result') not in ['1-0','0-1','1/2-1/2'] or os.environ.get('RECORD_OUTCOME')!='success')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'needs_continuation={str(need).lower()}\n')
           PY
       - uses: actions/upload-artifact@v4
@@ -96,7 +98,7 @@ jobs:
           if-no-files-found: warn
   continuation:
     needs: primary
-    if: always() && needs.primary.outputs.needs_continuation == 'true'
+    if: always() && (needs.primary.outputs.needs_continuation == 'true' || (needs.primary.result == 'failure' && inputs.run_mode == 'live'))
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
