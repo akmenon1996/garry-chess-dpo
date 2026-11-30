@@ -143,6 +143,10 @@ def project(events, bundle_hash, mode="live", status="running"):
         for e in events
         if e["kind"] == "commentary" and e["seq"] in commentary_commits
     }
+    commentary_errors = {e["prediction_seq"] for e in events if e["kind"] == "commentary_error"}
+    commentary_sessions = {
+        e["session"] for e in events if e["kind"] == "session_start" and e.get("commentary_enabled")
+    }
     for event in events:
         if event["kind"] != "prediction" or event["seq"] not in commits:
             continue
@@ -192,6 +196,19 @@ def project(events, bundle_hash, mode="live", status="running"):
         selected = commentary.get(event["seq"])
         if selected and selected.get("key") == f["key"]:
             entry["explanations"].update(selected["explanations"])
+        entry["commentary_status"] = (
+            "ready"
+            if selected
+            else "unavailable"
+            if event["seq"] in commentary_errors
+            else "skipped"
+            if ply < len(latest["moves"])
+            else "pending"
+            if event["session"] in commentary_sessions and state["status"] == "running"
+            else "unavailable"
+            if event["session"] in commentary_sessions
+            else "disabled"
+        )
         state["history"].append(entry)
         if ply == 0 and state["pregame_outcome"] is None:
             state["pregame_outcome"] = entry["outcome"]
@@ -201,6 +218,7 @@ def project(events, bundle_hash, mode="live", status="running"):
                 committed_at=commit["utc"],
                 ply=ply,
                 explanations=entry["explanations"],
+                commentary_status=entry["commentary_status"],
             )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")

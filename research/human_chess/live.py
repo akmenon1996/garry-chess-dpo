@@ -409,6 +409,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         bundle_sha256=digest(root / "bundle.json"),
         primary_model=bundle.get("primary_model", "hybrid"),
         source=source or bundle["source"],
+        commentary_enabled=bool(os.environ.get("CHESS_COMMENTARY_URL")),
         runtime_hashes={
             name: digest(Path(__file__).parent / name)
             for name in [
