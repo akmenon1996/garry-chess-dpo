@@ -254,6 +254,8 @@ def project(events, bundle_hash, mode="live", status="running"):
                 ply=ply,
                 explanations=entry["explanations"],
                 commentary_status=entry["commentary_status"],
+                adaptive_context=entry.get('adaptive_context'),
+                persona_context=entry.get('persona_context'),
             )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")
