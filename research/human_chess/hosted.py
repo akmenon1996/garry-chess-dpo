@@ -117,6 +117,7 @@ def run(config, output, seconds, mode="live"):
     stop = threading.Event()
     failures = []
     archive = [None]
+    personas_saved = [False]
     archive_retry = [0.0]
     durable_seq = [-1]
     path = Path(output) / "events.jsonl"
@@ -184,10 +185,14 @@ def run(config, output, seconds, mode="live"):
                 if archive[0] is None:
                     archive[0] = connect()
                 persona_path = os.environ.get("CHESS_PERSONAS")
-                if persona_path:
+                if persona_path and not personas_saved[0]:
+                    persona_sha=digest(persona_path)
                     archive[0].save_personas(
-                        json.loads(Path(persona_path).read_text()), digest(persona_path)
+                        json.loads(Path(persona_path).read_text()), persona_sha
                     )
+                    count=archive[0].database['player_profiles'].count_documents({'artifact_sha256':persona_sha})
+                    print(json.dumps(dict(persona_archive=dict(profiles=count,artifact_sha256=persona_sha))),flush=True)
+                    personas_saved[0]=True
                 archive[0].save(events, value)
             except Exception as error:
                 # Never log driver messages: they may contain connection details.
