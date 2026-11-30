@@ -15,7 +15,7 @@ concurrency:
   group: game6-${{ inputs.run_mode || 'live' }}
   cancel-in-progress: false
 env:
-  CHESS_SITE_URL: https://human-chess-lab-gukesh-sindarov.abmenon.chatgpt.site
+  CHESS_SITE_URL: https://human-chess-lab.abmenon.chatgpt.site
 jobs:
   primary:
     runs-on: ubuntu-latest
@@ -72,12 +72,15 @@ jobs:
           CHESS_PUBLISH_TOKEN: ${{ secrets.CHESS_PUBLISH_TOKEN }}
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
           MONGODB_DATABASE: human_chess
+          ATLAS_PROJECT_ID: 6b0d17a64c9999eaf2bbd451
+          ATLAS_PUBLIC_KEY: ${{ secrets.ATLAS_PUBLIC_KEY }}
+          ATLAS_PRIVATE_KEY: ${{ secrets.ATLAS_PRIVATE_KEY }}
           RUN_MODE: ${{ steps.gate.outputs.mode }}
         run: |
           if [ "$RUN_MODE" = "smoke" ]; then
-            python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/preflight --mode preflight --seconds 90
+            python -m human_chess.atlas_access -- python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/preflight --mode preflight --seconds 90
           else
-            python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/session --mode live --seconds 19000
+            python -m human_chess.atlas_access -- python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/session --mode live --seconds 19000
           fi
       - name: Determine continuation
         if: always()
@@ -99,7 +102,9 @@ jobs:
         if: always()
         with:
           name: game6-primary-ledger
-          path: research/data/hosted
+          path: |
+            research/data/hosted
+            research/data/commentary/server.log
           retention-days: 30
           if-no-files-found: warn
   continuation:
@@ -139,13 +144,18 @@ jobs:
           CHESS_PUBLISH_TOKEN: ${{ secrets.CHESS_PUBLISH_TOKEN }}
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
           MONGODB_DATABASE: human_chess
+          ATLAS_PROJECT_ID: 6b0d17a64c9999eaf2bbd451
+          ATLAS_PUBLIC_KEY: ${{ secrets.ATLAS_PUBLIC_KEY }}
+          ATLAS_PRIVATE_KEY: ${{ secrets.ATLAS_PRIVATE_KEY }}
         run: |
           python -m human_chess.hosted configs/game6-hosted.json setup
-          python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/session --mode live --seconds 16200
+          python -m human_chess.atlas_access -- python -m human_chess.commentary_runtime configs/commentary-hosted.json -- python -m human_chess.hosted configs/game6-hosted.json run --out data/hosted/session --mode live --seconds 16200
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: game6-final-ledger
-          path: research/data/hosted
+          path: |
+            research/data/hosted
+            research/data/commentary/server.log
           retention-days: 30
           if-no-files-found: warn

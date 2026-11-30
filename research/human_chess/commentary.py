@@ -298,6 +298,11 @@ class CommentaryWorker:
                     data["key"] = key
                     record = self.ledger.append("commentary", prediction_seq=seq, data=data)
                     self.ledger.append("commentary_committed", commentary_seq=record["seq"])
-            except (ValueError, KeyError, TypeError, requests.RequestException):
+            except (ValueError, KeyError, TypeError, requests.RequestException) as error:
                 if not self.stop.is_set():
-                    self.ledger.append("commentary_error", prediction_seq=seq)
+                    self.ledger.append(
+                        "commentary_error",
+                        prediction_seq=seq,
+                        error=type(error).__name__,
+                        http_status=getattr(getattr(error, "response", None), "status_code", None),
+                    )

@@ -97,8 +97,16 @@ def project(events, bundle_hash, mode="live", status="running"):
     headers = latest.get("headers", {})
     state["player_ids"] = [headers.get("WhiteFideId"), headers.get("BlackFideId")]
     state["players"] = dict(
-        white=dict(name=headers.get("White", "White"), id=headers.get("WhiteFideId")),
-        black=dict(name=headers.get("Black", "Black"), id=headers.get("BlackFideId")),
+        white=dict(
+            name=headers.get("White", "White"),
+            id=headers.get("WhiteFideId"),
+            rating=headers.get("WhiteElo"),
+        ),
+        black=dict(
+            name=headers.get("Black", "Black"),
+            id=headers.get("BlackFideId"),
+            rating=headers.get("BlackElo"),
+        ),
     )
     board = chess.Board(latest["fen"])
     for move in latest["moves"]:

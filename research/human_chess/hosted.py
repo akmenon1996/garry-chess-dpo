@@ -96,6 +96,7 @@ def run(config, output, seconds, mode="live"):
     if mode == "live":
         response = requests.get(
             endpoint + "/api/checkpoint",
+            params={"game": os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6")},
             headers={"Authorization": "Bearer " + token},
             timeout=(10, 30),
         )
@@ -128,6 +129,7 @@ def run(config, output, seconds, mode="live"):
             checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
             response = requests.post(
                 endpoint + "/api/checkpoint",
+                params={"game": os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6")},
                 data=checkpoint,
                 headers={
                     "Authorization": "Bearer " + token,
