@@ -194,3 +194,31 @@ def test_retrospective_form_excludes_current_and_future_results(tmp_path):
     b["prior_match_games"][1]["headers"]["Result"] = "0-1"
     assert retrospective_form(b, history, "2026-11-28") == a
     assert retrospective_form(b, history, "2026-11-29")["1"]["games"] == 2
+
+
+@pytest.mark.parametrize(
+    ("line_commit_ns", "session", "scores"),
+    [(180, "a", (1, 1)), (200, "a", (0, 0)), (180, "b", (0, 0))],
+)
+def test_sequence_scores_use_commit_before_first_move(line_commit_ns, session, scores):
+    start, prediction, commitment, observed = events()
+    moves = ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]
+    packet = dict(
+        kind="analysis", seq=3, session=session, prediction_seq=prediction["seq"],
+        data=dict(lines=[
+            dict(steps=[dict(uci=move) for move in ["e2e4", "e7e5", "f1c4", "b8c6", "g1f3"]]),
+            dict(steps=[dict(uci=move) for move in moves]),
+        ]),
+    )
+    marker = dict(kind="analysis_committed", seq=4, session=session, time_ns=line_commit_ns,
+                  analysis_seq=packet["seq"])
+    observed = dict(observed, seq=5)
+    final = dict(observed, seq=6, moves=moves, received_ns=250)
+    result = evaluate([start, prediction, commitment, packet, marker, observed, final])
+    assert result["models"]["engine"]["top1"] == 1
+    assert result["sequence_scores"]["2"] == dict(windows=4, scored=scores[0],
+                                                  first=scores[0], any=scores[1])
+    assert result["sequence_scores"]["3"] == dict(windows=3, scored=scores[0],
+                                                  first=0, any=scores[1])
+    assert result["sequence_scores"]["5"] == dict(windows=1, scored=scores[0],
+                                                  first=0, any=scores[1])
