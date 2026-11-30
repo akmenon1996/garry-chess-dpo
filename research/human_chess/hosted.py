@@ -6,6 +6,7 @@ import json
 import os
 import tarfile
 import threading
+import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -88,11 +89,15 @@ def run(config, output, seconds, mode="live"):
         raise ValueError("Hosted bundle changed")
     stop = threading.Event()
     failures = []
+    archive = [None]
+    archive_retry = [0.0]
+    durable_seq = [-1]
     path = Path(output) / "events.jsonl"
 
     if mode == "live":
         response = requests.get(
             endpoint + "/api/checkpoint",
+            params={"game": os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6")},
             headers={"Authorization": "Bearer " + token},
             timeout=(10, 30),
         )
@@ -121,10 +126,11 @@ def run(config, output, seconds, mode="live"):
         if not events:
             return False
         value = project(events, config["bundle_sha256"], mode, status)
-        if mode == "live":
+        if mode == "live" and events[-1]["seq"] != durable_seq[0]:
             checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
             response = requests.post(
                 endpoint + "/api/checkpoint",
+                params={"game": os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6")},
                 data=checkpoint,
                 headers={
                     "Authorization": "Bearer " + token,
@@ -134,6 +140,7 @@ def run(config, output, seconds, mode="live"):
                 timeout=(10, 30),
             )
             response.raise_for_status()
+            durable_seq[0] = events[-1]["seq"]
         # Recoverable state must be durable before its public projection advances.
         response = requests.post(
             endpoint + "/api/update",
@@ -142,6 +149,21 @@ def run(config, output, seconds, mode="live"):
             timeout=(10, 20),
         )
         response.raise_for_status()
+        # MongoDB is an optional searchable archive, independent of live publication.
+        if os.environ.get("MONGODB_URI") and time.monotonic() >= archive_retry[0]:
+            try:
+                from .archive import connect
+
+                if archive[0] is None:
+                    archive[0] = connect()
+                archive[0].save(events, value)
+            except Exception as error:
+                # Never log driver messages: they may contain connection details.
+                print(
+                    json.dumps(dict(archive_status="retry_later", error=type(error).__name__)),
+                    flush=True,
+                )
+                archive_retry[0] = time.monotonic() + 60
         return True
 
     def updater():

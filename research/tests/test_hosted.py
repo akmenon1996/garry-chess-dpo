@@ -193,3 +193,18 @@ def test_outcome_rejects_non_probabilities():
         {"white_win": float("nan"), "draw": 0.5, "black_win": 0.5},
     ]:
         assert outcome_view(dict(outcome=value, ply=0), "now") is None
+
+
+def test_commentary_pending_never_holds_up_committed_prediction(tmp_path):
+    journal, p = ledger(tmp_path)
+    journal.events[0]["commentary_enabled"] = True
+    journal.append("prediction_committed", prediction_seq=p["seq"])
+    state = project(journal.events, "frozen")
+    assert state["current_prediction"]["models"]["dsc-150m"][0]["san"] == "e4"
+    assert state["current_prediction"]["commentary_status"] == "pending"
+    assert state["current_prediction"]["explanations"]["e2e4"]["kind"] == "verified_facts"
+    journal.append("commentary_error", prediction_seq=p["seq"], error="ReadTimeout")
+    state = project(journal.events, "frozen")
+    assert state["current_prediction"]["commentary_status"] == "unavailable"
+    assert state["current_prediction"]["models"]["dsc-150m"][0]["san"] == "e4"
+    journal.close()
