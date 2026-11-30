@@ -79,6 +79,8 @@ def export_signals(row, models, forecasts, bundle):
     return dict(
         schema_version=1,
         fen=board.fen(),
+        initial_fen=row.get("initial_fen", board.fen()),
+        known_prefix=row.get("known_prefix", []),
         side_to_move=row["turn"],
         moves=row["moves"],
         candidates=candidates,

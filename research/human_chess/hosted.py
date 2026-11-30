@@ -91,6 +91,7 @@ def run(config, output, seconds, mode="live"):
     failures = []
     archive = [None]
     archive_retry = [0.0]
+    durable_seq = [-1]
     path = Path(output) / "events.jsonl"
 
     if mode == "live":
@@ -125,7 +126,7 @@ def run(config, output, seconds, mode="live"):
         if not events:
             return False
         value = project(events, config["bundle_sha256"], mode, status)
-        if mode == "live":
+        if mode == "live" and events[-1]["seq"] != durable_seq[0]:
             checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
             response = requests.post(
                 endpoint + "/api/checkpoint",
@@ -139,6 +140,7 @@ def run(config, output, seconds, mode="live"):
                 timeout=(10, 30),
             )
             response.raise_for_status()
+            durable_seq[0] = events[-1]["seq"]
         # Recoverable state must be durable before its public projection advances.
         response = requests.post(
             endpoint + "/api/update",

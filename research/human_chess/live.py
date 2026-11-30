@@ -203,6 +203,8 @@ class Predictor:
         row = dict(
             player=pid,
             fen=board.fen(),
+            initial_fen=s["fen"],
+            known_prefix=s["moves"],
             moves=moves,
             candidates=candidates,
             x=vectors(board, candidates, clocks[side]),
