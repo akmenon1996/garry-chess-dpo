@@ -17,7 +17,7 @@ INDEXES = {
         ([("game_id", 1), ("run_id", 1), ("kind", 1)], {}),
     ],
     "commentary": [([("position_id", 1), ("created_at", -1)], {})],
-    "ledger_events": [([("archive_id", 1), ("seq", 1)], {"unique": True})],
+    "ledger_events": [([("archive_id", 1), ("seq", 1)], {})],
     "runs": [([("game_id", 1), ("mode", 1)], {})],
     "scores": [([("game_id", 1), ("mode", 1)], {})],
 }
@@ -184,7 +184,9 @@ class MongoArchive:
         self.saved = set()
         for collection, indexes in INDEXES.items():
             for keys, options in indexes:
-                database[collection].create_index(keys, **options)
+                existing = database[collection].index_information()
+                if not any(list(index.get("key", [])) == keys for index in existing.values()):
+                    database[collection].create_index(keys, **options)
 
     def save(self, events, state):
         docs = documents(events, state)
