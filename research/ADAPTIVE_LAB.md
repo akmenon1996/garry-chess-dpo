@@ -51,3 +51,16 @@ Data: https://database.lichess.org/#broadcasts (CC-BY-SA4.0). Derived context as
 retain attribution. Original model licences remain separate; see the pinned
 upstream cards and the external benchmark configuration. No neural weights or raw
 game corpus are committed to Git.
+
+The completed challenger diagnostic on the same176laterdecisions gave Toby2Standard
+61.36%top1/92.05%top3/NLL1.1303 and Allie2.1 58.52%/84.09%/1.2537.
+DSC was63.07%/86.36%/1.1836. Small samples, unknown external training overlap
+and different available conditioning prevent a promotion claim. Toby knows the
+classical cadence and OTB venue; Allie receives unknown control/clocks and no venue
+flag. Allie ran native int8 CPU, not a text LLM; peakRSS~9.65GiB and p50~78ms
+include per-position prefix reconstruction, not the model-card cached-token setup.
+
+Exact-move-order familiarity is indexed through ply40 only. Beyond that range it
+is marked unavailable, not a claimed zero. Player snapshots and references are
+versioned in MongoDB player_profiles and player_context_snapshots with the artifact
+SHA; they remain separate from scored live-game history.

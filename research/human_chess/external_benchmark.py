@@ -219,7 +219,7 @@ def main():
                 p95=float(np.quantile([r["seconds"] for r in records], 0.95)),
             ),
             qualification="Retrospective diagnostic comparison; external training overlap not independently ruled out.",
-            protocol="Full legal probabilities; prefix only; classical OTB. Base/increment/clocks masked for matched Standard protocol.",
+            protocol=("Toby Standard: full legal probabilities; prefix and raw FIDE ratings; classical OTB known; base/increment/clocks unknown." if args.model=="toby" else "Allie native int8: full legal probabilities; prefix and raw FIDE ratings; time control/clocks unknown; no explicit venue argument."),
         )
     except Exception as error:
         report = dict(
