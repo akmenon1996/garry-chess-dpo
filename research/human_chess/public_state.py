@@ -78,9 +78,15 @@ def project(events, bundle_hash, mode="live", status="running"):
         status=status,
         bundle_sha256=bundle_hash,
         heartbeat_at=datetime.now(UTC).isoformat(),
+        archive_id=events[0]["session"] if events else None,
         ledger_seq=events[-1]["seq"] if events else 0,
         runner="GitHub-hosted CPU",
-        scheduled_start="2026-11-30T14:00:00Z",
+        scheduled_start=os.environ.get("CHESS_SCHEDULED_START")
+        or (
+            "2026-11-30T14:00:00Z"
+            if os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6") == "gukesh-sindarov-game-6"
+            else None
+        ),
         played_moves=[],
         board_fen=chess.STARTING_FEN,
         current_prediction=None,

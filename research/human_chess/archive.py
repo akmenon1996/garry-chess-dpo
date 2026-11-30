@@ -171,7 +171,11 @@ def connect():
         w="majority",
         appname="HumanChessLab",
     )
-    return MongoArchive(client[database])
+    try:
+        return MongoArchive(client[database])
+    except Exception:
+        client.close()
+        raise
 
 
 class MongoArchive:
