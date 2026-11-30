@@ -211,6 +211,20 @@ def project(events, bundle_hash, mode="live", status="running"):
         extra = analyses.get(event["seq"])
         if extra:
             entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
+            search = entry["analysis"].get("search")
+            if search and search.get("status") == "deeper_search_pending":
+                failed = any(
+                    e["kind"] == "analysis_error"
+                    and e.get("prediction_seq") in [None, event["seq"]]
+                    for e in events
+                )
+                ended = state["status"] == "completed" or (
+                    events and events[-1]["kind"] == "session_end"
+                )
+                if failed or ended:
+                    entry["analysis"]["search"] = dict(
+                        search, status="unavailable" if failed else "stopped"
+                    )
         entry["explanations"] = grounded(
             before, ranked, entry.get("analysis"), f.get("human_context")
         )

@@ -26,7 +26,15 @@ def write(path, value):
 def prepare(config):
     source = json.loads(Path(config["input"]).read_text())
     games, _ = persona.clean_games(source["games"], config["until"])
-    selected = [g for g in games if config["from"] <= g["date"] < config["until"]]
+    selected = [
+        g
+        for g in games
+        if config["from"] <= g["date"] < config["until"]
+        and all(
+            str(g["headers"].get(k, "")).isdigit() and 1000 <= int(g["headers"][k]) <= 3300
+            for k in ["WhiteElo", "BlackElo"]
+        )
+    ]
     out = Path(config["out"])
     out.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -51,12 +59,8 @@ def prepare(config):
                 side = 0 if board.turn else 1
                 if ply in chosen:
                     pid = game["players"][side]
-                    own = float(
-                        game["headers"].get("WhiteElo" if side == 0 else "BlackElo") or 2500
-                    )
-                    opp = float(
-                        game["headers"].get("BlackElo" if side == 0 else "WhiteElo") or 2500
-                    )
+                    own = float(game["headers"]["WhiteElo" if side == 0 else "BlackElo"])
+                    opp = float(game["headers"]["BlackElo" if side == 0 else "WhiteElo"])
                     info = engine.analyse(
                         board,
                         chess.engine.Limit(nodes=config.get("nodes", 100000)),

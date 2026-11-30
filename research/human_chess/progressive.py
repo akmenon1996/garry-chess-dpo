@@ -71,8 +71,7 @@ class EngineWorker:
         with self.condition:
             self.current = key
             if self.active and self.active[0] != key:
-                self.active[2]["preempted"] = True
-                self.active[1].stop()
+                self.interrupt_active()
             self.condition.notify_all()
 
     def submit(self, snapshot, forecast, prediction_seq):
@@ -111,17 +110,25 @@ class EngineWorker:
                     complete=stage >= len(self.budgets),
                 )
             if self.active and self.active[0] != self.current:
-                self.active[2]["preempted"] = True
-                self.active[1].stop()
+                self.interrupt_active()
             self.condition.notify_all()
 
     def close(self):
         with self.condition:
             self.closing = True
             if self.active:
-                self.active[1].stop()
+                self.interrupt_active()
             self.condition.notify_all()
         self.thread.join(timeout=5)
+
+    def interrupt_active(self):
+        """Optional engine failure must never escape into the feed collector."""
+        if self.active:
+            self.active[2]["preempted"] = True
+            try:
+                self.active[1].stop()
+            except Exception:
+                self.active = None
 
     def run(self):
         try:
@@ -142,7 +149,16 @@ class EngineWorker:
                         )
                     self.search(engine, seq, task)
         except Exception as error:
-            self.ledger.append("analysis_error", error=type(error).__name__)
+            with self.condition:
+                task = self.active[2] if self.active else None
+                self.active = None
+            self.ledger.append(
+                "analysis_error",
+                error=type(error).__name__,
+                prediction_seq=next(
+                    (seq for seq, value in self.tasks.items() if value is task), None
+                ),
+            )
 
     def search(self, engine, seq, task):
         s = task["snapshot"]

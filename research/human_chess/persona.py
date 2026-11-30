@@ -183,6 +183,7 @@ def context(artifact, initial, prefix, player, as_of):
     own = p.get("positions", {}).get(k, dict(n=0, moves={}))
     pop = (artifact or {}).get("population", {}).get(k, dict(n=0, moves={}))
     return dict(
+        familiarity_indexed=len(prefix) <= 40,
         player_id=player,
         prior_games=len(p.get("games", [])),
         personal=own,
@@ -266,3 +267,37 @@ def public_view(artifact):
         ),
     ]
     return result
+
+
+def tendency_fact(artifact, player, board, uci):
+    """A descriptive historical rate, never a claim of a player's intention."""
+    p = artifact["profiles"].get(player, {})
+    if board.fullmove_number <= 8 or not p.get("style_n"):
+        return None
+    move = chess.Move.from_uci(uci)
+    if board.is_capture(move):
+        category, noun = "capture", "captures"
+    elif board.gives_check(move):
+        category, noun = "check", "checks"
+    else:
+        category = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.QUEEN: "queen"}.get(
+            board.piece_type_at(move.from_square)
+        )
+        noun = {"pawn": "pawn moves", "knight": "knight moves", "queen": "queen moves"}.get(
+            category
+        )
+    if not category:
+        return None
+    text = f"{p['name']} chose {noun} in {p['style'][category] * 100:.1f}% of {p['style_n']} recorded non-opening decisions; {board.san(move)} is one of those move types."
+    return dict(
+        id="observed_tendency",
+        text=text,
+        source="player_history",
+        inference=False,
+        sources=[
+            dict(
+                url="https://github.com/akmenon1996/garry-chess-dpo/releases/download/adaptive-lab-2026-11-30/personas.json",
+                date=artifact["cutoff"],
+            )
+        ],
+    )

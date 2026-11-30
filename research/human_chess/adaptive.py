@@ -85,8 +85,12 @@ def predict(prepared, model, player=None, mode="adaptive"):
         prior_engine_weight=prior,
         phase=prepared["phase"],
         prior_player_games=prepared["persona"]["prior_games"],
-        familiar_position_games=prepared["persona"]["population"]["n"],
-        personal_position_games=prepared["persona"]["personal"]["n"],
+        familiar_position_games=prepared["persona"]["population"]["n"]
+        if prepared["persona"].get("familiarity_indexed", True)
+        else None,
+        personal_position_games=prepared["persona"]["personal"]["n"]
+        if prepared["persona"].get("familiarity_indexed", True)
+        else None,
         context_cutoff=prepared["persona"]["cutoff"],
         feature_names=FEATURE_NAMES,
         player_residual=bool(np.any(personal)),

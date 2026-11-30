@@ -183,6 +183,11 @@ def run(config, output, seconds, mode="live"):
 
                 if archive[0] is None:
                     archive[0] = connect()
+                persona_path = os.environ.get("CHESS_PERSONAS")
+                if persona_path:
+                    archive[0].save_personas(
+                        json.loads(Path(persona_path).read_text()), digest(persona_path)
+                    )
                 archive[0].save(events, value)
             except Exception as error:
                 # Never log driver messages: they may contain connection details.

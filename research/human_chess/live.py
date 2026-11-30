@@ -284,17 +284,26 @@ class Predictor:
                     own = persona_context["personal"]
                     pop = persona_context["population"]
                     for uci, facts in human_context["facts"].items():
-                        facts.append(
-                            dict(
-                                id="opening_familiarity",
-                                text=f"This exact move order appears in {pop['n']} recorded classical games; the player's prior sample contains {own['n']} visits and {own['moves'].get(uci, 0)} choices of {board.san(chess.Move.from_uci(uci))}. Familiarity may support preparation, but does not establish it.",
-                                source="player_history",
-                                sources=[
-                                    dict(url=self.personas["source"], date=self.personas["cutoff"])
-                                ],
-                                inference=True,
+                        from .persona import tendency_fact
+
+                        tendency = tendency_fact(self.personas, pid, board, uci)
+                        if tendency:
+                            facts.append(tendency)
+                        if persona_context["familiarity_indexed"]:
+                            facts.append(
+                                dict(
+                                    id="opening_familiarity",
+                                    text=f"This exact move order appears in {pop['n']} recorded classical games; the player's prior sample contains {own['n']} visits and {own['moves'].get(uci, 0)} choices of {board.san(chess.Move.from_uci(uci))}. Familiarity may support preparation, but does not establish it.",
+                                    source="player_history",
+                                    sources=[
+                                        dict(
+                                            url=self.personas["source"],
+                                            date=self.personas["cutoff"],
+                                        )
+                                    ],
+                                    inference=True,
+                                )
                             )
-                        )
                 if self.adaptive_model and b.get("primary_model") in forecasts:
                     from .adaptive import prepare, predict
 
@@ -332,6 +341,12 @@ class Predictor:
             signal_packet = export_signals(row, self.models, forecasts, b)
             signal_packet["adaptive_context"] = adaptive_context
             signal_packet["persona_context"] = persona_context
+            if persona_context:
+                signal_packet["unavailable"] = [
+                    v
+                    for v in signal_packet["unavailable"]
+                    if v != "Opening familiarity/novelty reference"
+                ] + ["Global novelty or private opening preparation"]
             if adaptive_context:
                 signal_packet["adaptive_components"] = dict(
                     feature_names=self.adaptive_model["feature_names"],

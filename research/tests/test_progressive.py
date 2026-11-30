@@ -8,6 +8,19 @@ from human_chess.live import Ledger, read_events
 from human_chess.progressive import EngineWorker
 
 
+def test_failed_optional_engine_cannot_interrupt_feed_notification():
+    class Broken:
+        def stop(self):
+            raise RuntimeError("engine already exited")
+
+    worker = object.__new__(EngineWorker)
+    worker.condition = threading.Condition()
+    worker.current = "old"
+    worker.active = ("old", Broken(), {})
+    worker.set_current("new")
+    assert worker.current == "new" and worker.active is None
+
+
 @pytest.mark.skipif(not os.environ.get("STOCKFISH"), reason="Real engine required")
 def test_progressive_engine_versions_are_independent_committed_and_after_reveal(tmp_path):
     ledger = Ledger(tmp_path / "events.jsonl")
