@@ -99,3 +99,9 @@ Remaining work: wider/historical cohorts, missing-ID reconciliation, source unit
 - FIDE downloads: https://ratings.fide.com/download_lists.phtml — source terms apply; raw lists remain local.
 - Maia-2: https://github.com/CSSLab/maia2 — pinned source commit in requirements-policy.txt, official library MIT license, separate artifact terms must be respected. No checkpoint redistribution in this fork.
 - GarryChess-DPO: upstream LICENSE/NOTICE. Upstream artifacts are not consumed or redistributed.
+
+### Live viewing and optional analysis
+
+The recorder commits and syncs the immediate next-move forecast before doing optional analysis. It then computes three approximate DSC-150M continuations, up to five individual moves each, and a separate Stockfish MultiPV analysis bounded by one million nodes or one second. A new source update cancels further rollout work at inference boundaries. These additions do not change frozen model weights or the primary forecast. Each optional result has its own ledger commit marker.
+
+The public projection includes every observed move and the scorer's qualification decision, per-model top-one/top-three results and played-move probability. Pre-start, late and missing forecasts remain unscored. Pre-game and subsequent experimental WDL estimates are retained independently of move probabilities. PGN clock annotations supply player clocks; missing annotations remain unavailable. Browser ticking is a feed-relative estimate and pauses when recorder updates are stale. All timing claims concern arrival on the public broadcast feed.

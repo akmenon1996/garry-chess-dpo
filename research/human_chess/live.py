@@ -214,9 +214,12 @@ class Predictor:
         forecasts = {m: probabilities(row, model).tolist() for m, model in self.models.items()}
         if self.challenger is not None:
             position = dict(
-                initial_fen=game.board().fen(), prefix=s["moves"], fen=board.fen(),
+                initial_fen=game.board().fen(),
+                prefix=s["moves"],
+                fen=board.fen(),
                 white_elo=b["players"][b["expected_white"]]["rating"],
-                black_elo=b["players"][b["expected_black"]]["rating"], format="classical",
+                black_elo=b["players"][b["expected_black"]]["rating"],
+                format="classical",
             )
             forecasts[b["primary_model"]] = self.challenger.probabilities(position, moves)
         outcome = b["outcome"]
@@ -234,9 +237,12 @@ class Predictor:
         )
 
 
-def evaluate(events, prediction_mode="live", min_ply=0, player=None):
-    primaries = {e["primary_model"] for e in events
-                 if e["kind"] == "session_start" and e.get("primary_model")}
+def evaluate(events, prediction_mode="live", min_ply=0, player=None, include_decisions=False):
+    primaries = {
+        e["primary_model"]
+        for e in events
+        if e["kind"] == "session_start" and e.get("primary_model")
+    }
     if len(primaries) > 1:
         raise ValueError("Cannot mix primary models in one evaluation")
     primary_model = next(iter(primaries), None)
@@ -258,6 +264,7 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
     missed = 0
     corrections = 0
     eligible_total = 0
+    decisions = []
     for a, b in zip(views, views[1:], strict=False):
         if b["moves"][: len(a["moves"])] != a["moves"]:
             corrections += 1
@@ -301,11 +308,13 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
         ]
         if not eligible:
             missed += 1
+            decisions.append(dict(ply=ply, status="unscored", reason="late_or_missing", models={}))
             continue
         p, c = min(eligible, key=lambda v: v[1]["time_ns"])
         f = p["forecast"]
         scored += 1
         target = f["moves"].index(moves[ply])
+        decision = dict(ply=ply, status="scored", prediction_seq=p["seq"], models={})
         outcome_class = {"1-0": "white_win", "1/2-1/2": "draw", "0-1": "black_win"}.get(
             final["result"]
         )
@@ -326,6 +335,12 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
             v["top1"] += int(order[0] == target)
             v["top3"] += int(target in order[:3])
             v["nll"] -= float(np.log(max(probs[target], 1e-15)))
+            decision["models"][name] = dict(
+                hit1=bool(order[0] == target),
+                hit3=bool(target in order[:3]),
+                probability=float(probs[target]),
+            )
+        decisions.append(decision)
     for v in totals.values():
         for field in ("top1", "top3", "nll"):
             v[field] /= v["n"]
@@ -357,6 +372,7 @@ def evaluate(events, prediction_mode="live", min_ply=0, player=None):
             if prediction_mode == "live"
             else "Offline replay or preflight only; not prospective validation."
         ),
+        **({"decisions": decisions} if include_decisions else {}),
     )
 
 
@@ -383,7 +399,15 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         source=source or bundle["source"],
         runtime_hashes={
             name: digest(Path(__file__).parent / name)
-            for name in ["live.py", "features.py", "experiment.py", "policy.py", "challenger_policies.py"]
+            for name in [
+                "live.py",
+                "features.py",
+                "experiment.py",
+                "policy.py",
+                "challenger_policies.py",
+                "lookahead.py",
+                "public_state.py",
+            ]
         },
     )
     deadline = time.monotonic() + max_seconds
@@ -508,6 +532,24 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 # This marker is stamped only AFTER forecast probabilities have been fsynced.
                 ledger.append("prediction_committed", prediction_seq=prediction["seq"])
                 seen.add(key)
+                if getattr(predictor, "challenger", None) is not None and updates.empty():
+                    from .lookahead import analyze
+
+                    try:
+                        extra = analyze(
+                            predictor,
+                            s,
+                            forecast,
+                            is_current=lambda: updates.empty() and not stop.is_set(),
+                        )
+                        if extra:
+                            record = ledger.append(
+                                "analysis", mode=mode, prediction_seq=prediction["seq"], data=extra
+                            )
+                            ledger.append("analysis_committed", analysis_seq=record["seq"])
+                    except Exception as error:
+                        # Optional analysis cannot invalidate an already committed primary forecast.
+                        ledger.append("analysis_error", error=type(error).__name__)
                 (out / "summary.json").write_text(
                     json.dumps(evaluate(list(ledger.events)), indent=2)
                 )
@@ -573,8 +615,12 @@ def rehearse(bundle_dir, pgn_path, output, positions=20, as_of=None, history_pat
         )
 
     try:
-        ledger.append("session_start", mode="replay", source_sha256=digest(pgn_path),
-                      primary_model=predictor.bundle.get("primary_model", "hybrid"))
+        ledger.append(
+            "session_start",
+            mode="replay",
+            source_sha256=digest(pgn_path),
+            primary_model=predictor.bundle.get("primary_model", "hybrid"),
+        )
         first = view()
         ledger.append("snapshot", received_ns=time.monotonic_ns(), **first)
         durations = []

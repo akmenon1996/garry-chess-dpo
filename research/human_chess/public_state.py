@@ -1,11 +1,69 @@
 """Explicit public projection of committed ledger events; no local paths or credentials."""
 
+import io
 from datetime import UTC, datetime
 
 import chess
+import chess.pgn
 import numpy as np
 
 from .live import evaluate, position_key
+
+
+def clocks(latest, board):
+    values = {"white": 7200.0, "black": 7200.0}
+    sources = {"white": "initial", "black": "initial"}
+    if latest["moves"]:
+        values = {"white": None, "black": None}
+        sources = {"white": "unavailable", "black": "unavailable"}
+    if latest.get("pgn"):
+        game = chess.pgn.read_game(io.StringIO(latest["pgn"]))
+        if (
+            game is not None
+            and not game.errors
+            and game.board().fen() == latest["fen"]
+            and [m.uci() for m in game.mainline_moves()] == latest["moves"]
+        ):
+            values = {"white": 7200.0, "black": 7200.0}
+            sources = {"white": "initial", "black": "initial"}
+            cursor = game.board()
+            for node in game.mainline():
+                color = "white" if cursor.turn else "black"
+                seconds = node.clock()
+                values[color] = seconds if seconds is not None and seconds >= 0 else None
+                sources[color] = "feed" if values[color] is not None else "unavailable"
+                cursor.push(node.move)
+    elif latest["moves"]:
+        values = {"white": None, "black": None}
+        sources = {"white": "unavailable", "black": "unavailable"}
+    return dict(
+        white_seconds=values["white"],
+        black_seconds=values["black"],
+        sources=sources,
+        active="white" if board.turn else "black",
+        as_of=latest["utc"],
+        running=bool(latest["moves"]) and latest["result"] == "*",
+        caveat="Received feed clocks; ticking display is a feed-relative estimate.",
+    )
+
+
+def outcome_view(forecast, committed_at):
+    value = forecast.get("outcome")
+    if not value or set(value) != {"white_win", "draw", "black_win"}:
+        return None
+    if (
+        not all(np.isfinite(v) and 0 <= v <= 1 for v in value.values())
+        or abs(sum(value.values()) - 1) > 1e-6
+    ):
+        return None
+    return dict(
+        probabilities=value,
+        model="pilot-wdl-baseline",
+        calibrated=False,
+        ply=forecast["ply"],
+        committed_at=committed_at,
+        caveat="Experimental outcome model; probabilities are not independently calibrated.",
+    )
 
 
 def project(events, bundle_hash, mode="live", status="running"):
@@ -25,6 +83,10 @@ def project(events, bundle_hash, mode="live", status="running"):
         board_fen=chess.STARTING_FEN,
         current_prediction=None,
         history=[],
+        move_records=[],
+        outcome_forecast=None,
+        pregame_outcome=None,
+        analysis=None,
         summary=dict(observed=0, scored=0, missed=0, models={}),
     )
     if not views:
@@ -35,12 +97,21 @@ def project(events, bundle_hash, mode="live", status="running"):
         state["played_moves"].append(board.san(chess.Move.from_uci(move)))
         board.push_uci(move)
     state.update(board_fen=board.fen(), feed_updated_at=latest["utc"], result=latest["result"])
+    state["clocks"] = clocks(latest, board)
     # Preflight can never acquire prospective scores.
-    state["summary"] = evaluate(events, prediction_mode="live")
+    evaluated = evaluate(events, prediction_mode="live", include_decisions=True)
+    decisions = {d["ply"]: d for d in evaluated.pop("decisions", [])}
+    state["summary"] = evaluated
     if latest["result"] != "*":
         state["status"] = "completed"
     commits = {e["prediction_seq"]: e for e in events if e["kind"] == "prediction_committed"}
     current_key = position_key(latest["fen"], latest["moves"])
+    analysis_commits = {e["analysis_seq"]: e for e in events if e["kind"] == "analysis_committed"}
+    analyses = {
+        e["prediction_seq"]: (e, analysis_commits[e["seq"]])
+        for e in events
+        if e["kind"] == "analysis" and e["seq"] in analysis_commits
+    }
     for event in events:
         if event["kind"] != "prediction" or event["seq"] not in commits:
             continue
@@ -76,8 +147,39 @@ def project(events, bundle_hash, mode="live", status="running"):
             played=before.san(chess.Move.from_uci(latest["moves"][ply]))
             if ply < len(latest["moves"])
             else None,
+            before_fen=before.fen(),
+            prediction_seq=event["seq"],
+            outcome=outcome_view(f, commit["utc"]),
         )
+        extra = analyses.get(event["seq"])
+        if extra:
+            entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
         state["history"].append(entry)
+        if ply == 0 and state["pregame_outcome"] is None:
+            state["pregame_outcome"] = entry["outcome"]
         if f["key"] == current_key and latest["result"] == "*":
             state["current_prediction"] = dict(models=ranked, committed_at=commit["utc"], ply=ply)
+            state["outcome_forecast"] = entry["outcome"]
+            state["analysis"] = entry.get("analysis")
+    cursor = chess.Board(latest["fen"])
+    by_prediction = {e["prediction_seq"]: e for e in state["history"]}
+    for ply, uci in enumerate(latest["moves"]):
+        move = chess.Move.from_uci(uci)
+        decision = decisions.get(ply, dict(status="unscored", reason="pre_start", models={}))
+        prediction = by_prediction.get(decision.get("prediction_seq"))
+        item = dict(
+            ply=ply,
+            side="white" if cursor.turn else "black",
+            move_number=cursor.fullmove_number,
+            san=cursor.san(move),
+            uci=uci,
+            before_fen=cursor.fen(),
+            qualified=decision["status"] == "scored",
+            reason=decision.get("reason"),
+            models=decision["models"],
+            prediction_key=prediction["key"] if prediction else None,
+        )
+        cursor.push(move)
+        item["after_fen"] = cursor.fen()
+        state["move_records"].append(item)
     return state

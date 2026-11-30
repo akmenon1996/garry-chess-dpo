@@ -128,3 +128,68 @@ def test_checkpoint_is_durable_before_public_state_advances(tmp_path, monkeypatc
     monkeypatch.setattr("human_chess.hosted.run_live", recorder)
     run(config, tmp_path / "session", 2)
     assert calls == ["checkpoint", "update"]
+
+
+def test_public_move_results_match_qualification_and_keep_pre_game_outcome(tmp_path):
+    journal, p = ledger(tmp_path)
+    p["forecast"]["outcome"] = {"white_win": 0.3, "draw": 0.6, "black_win": 0.1}
+    journal.append("prediction_committed", prediction_seq=p["seq"])
+    journal.append(
+        "snapshot", fen=chess.STARTING_FEN, moves=["e2e4", "e7e5"], result="*", received_ns=10**30
+    )
+    state = project(journal.events, "frozen")
+    first, second = state["move_records"]
+    assert first["qualified"] and first["models"]["dsc-150m"]["hit1"]
+    assert not first["models"]["hybrid"]["hit1"]
+    assert first["models"]["dsc-150m"]["probability"] == 0.8
+    assert not second["qualified"] and second["reason"] == "late_or_missing"
+    assert first["prediction_key"] == state["history"][0]["key"]
+    assert first["after_fen"] == second["before_fen"]
+    assert state["pregame_outcome"]["probabilities"]["draw"] == 0.6
+    assert state["outcome_forecast"] is None  # Old outcome cannot masquerade as current.
+    journal.close()
+
+
+def test_optional_analysis_requires_own_commit(tmp_path):
+    journal, p = ledger(tmp_path)
+    journal.append("prediction_committed", prediction_seq=p["seq"])
+    extra = journal.append(
+        "analysis", prediction_seq=p["seq"], data={"lines": [], "engine_options": []}
+    )
+    assert project(journal.events, "frozen")["analysis"] is None
+    journal.append("analysis_committed", analysis_seq=extra["seq"])
+    assert project(journal.events, "frozen")["analysis"]["lines"] == []
+    journal.close()
+
+
+def test_feed_clocks_and_missing_annotations():
+    from human_chess.public_state import clocks
+
+    board = chess.Board()
+    for uci in ["e2e4", "e7e5", "g1f3"]:
+        board.push_uci(uci)
+    latest = dict(
+        fen=chess.STARTING_FEN,
+        moves=["e2e4", "e7e5", "g1f3"],
+        result="*",
+        utc="now",
+        pgn="1. e4 {[%clk 1:59:20]} e5 {[%clk 1:58:30]} 2. Nf3 *",
+    )
+    value = clocks(latest, board)
+    assert value["white_seconds"] is None  # Latest white move has no clock.
+    assert value["black_seconds"] == 7110
+    assert value["active"] == "black" and value["running"]
+    assert clocks(dict(latest, pgn="1. d4 *"), board)["black_seconds"] is None
+    assert clocks(dict(latest, pgn=""), board)["white_seconds"] is None
+    assert clocks(dict(latest, pgn="", moves=[]), chess.Board())["white_seconds"] == 7200
+
+
+def test_outcome_rejects_non_probabilities():
+    from human_chess.public_state import outcome_view
+
+    for value in [
+        {"draw": 1},
+        {"white_win": 0.9, "draw": 0.2, "black_win": -0.1},
+        {"white_win": float("nan"), "draw": 0.5, "black_win": 0.5},
+    ]:
+        assert outcome_view(dict(outcome=value, ply=0), "now") is None
