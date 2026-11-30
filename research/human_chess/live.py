@@ -18,6 +18,7 @@ import chess.pgn
 import numpy as np
 import requests
 
+from .blend import FIXED_BLEND, blend, pressure_context
 from .data import digest
 from .experiment import outcome_vector, probabilities
 from .features import vectors
@@ -258,6 +259,12 @@ class Predictor:
                 format="classical",
             )
             forecasts[b["primary_model"]] = self.challenger.probabilities(position, moves)
+        study = b.get("blend_study")
+        pressure = None
+        if study:
+            primary = forecasts[b["primary_model"]]
+            forecasts[FIXED_BLEND] = blend(primary, forecasts["engine"]).tolist()
+            pressure = pressure_context(study["standings"], pid, study["scheduled_start"])
         outcome = b["outcome"]
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
         from .signals import export_signals
@@ -365,6 +372,7 @@ class Predictor:
         except Exception:
             signal_packet = None
         return dict(
+            **({"standings_context": pressure} if pressure is not None else {}),
             adaptive_context=adaptive_context,
             persona_context=persona_context,
             human_context=human_context,
@@ -536,6 +544,13 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
     stop = threading.Event()
     deep_engine = None
     updates = queue.Queue(maxsize=1)
+    study = bundle.get("blend_study")
+    metadata = {}
+    if study:
+        metadata["standings"] = {
+            pid: pressure_context(study["standings"], pid, study["scheduled_start"])
+            for pid in (bundle["expected_white"], bundle["expected_black"])
+        }
     ledger.append(
         "session_start",
         mode=mode,
@@ -543,6 +558,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
         primary_model=bundle.get("primary_model", "hybrid"),
         source=source or bundle["source"],
         commentary_enabled=bool(os.environ.get("CHESS_COMMENTARY_URL")),
+        **metadata,
         runtime_hashes={
             name: digest(Path(__file__).parent / name)
             for name in [
@@ -557,6 +573,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "human_history.py",
                 "signals.py",
                 "adaptive.py",
+                "blend.py",
                 "persona.py",
                 "phase.py",
                 "progressive.py",

@@ -271,6 +271,8 @@ class MongoArchive:
                 result=state.get("result"),
             )
         }
+        if state.get("standings"):
+            updates["standings"] = state["standings"]
         self.database.games.update_one(
             {"_id": game["_id"]}, {"$setOnInsert": game, "$set": updates}, upsert=True
         )

@@ -8,11 +8,12 @@ import tarfile
 import threading
 import time
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
 
+from .blend import pressure_context
 from .data import digest
 from .live import read_events, run_live
 from .public_state import project
@@ -88,9 +89,57 @@ def setup(config):
     )
 
 
+def recording_bundle(config):
+    """Derive a separate event bundle from the verified model bundle."""
+    base = Path(config["bundle_dir"])
+    fingerprint = config["bundle_sha256"]
+    if digest(base / "bundle.json") != fingerprint:
+        raise ValueError("Hosted bundle changed")
+    game = config.get("game")
+    if not game:
+        return base, fingerprint
+    bundle = json.loads((base / "bundle.json").read_text())
+    white, black = game["white"], game["black"]
+    if {white, black} != {bundle["expected_white"], bundle["expected_black"]}:
+        raise ValueError("Event players differ from the frozen model bundle")
+    for player in (white, black):
+        pressure_context(game["standings"], player, game["scheduled_start"])
+    bundle.update(
+        expected_white=white,
+        expected_black=black,
+        expected_round=game["round"],
+        scheduled_start=game["scheduled_start"],
+        source=game["source"],
+        round_id=game["broadcast_round_id"],
+        blend_study=dict(standings=game["standings"], scheduled_start=game["scheduled_start"]),
+    )
+    root = base / game["id"]
+    root.mkdir(exist_ok=True)
+    for name, payload in [
+        ("bundle.json", json.dumps(bundle, sort_keys=True).encode()),
+        ("models.json", (base / "models.json").read_bytes()),
+    ]:
+        path = root / name
+        temporary = path.with_suffix(".partial")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
+    return root, digest(root / "bundle.json")
+
+
+def load_config(path):
+    path = Path(path)
+    config = json.loads(path.read_text())
+    if parent := config.pop("extends", None):
+        config = {**json.loads((path.parent / parent).read_text()), **config}
+    return config
+
+
 def run(config, output, seconds, mode="live"):
+    game = config.get("game")
+    end = datetime.fromisoformat(game["recording_end"] if game else "2026-11-30T23:00:00+00:00")
     if mode == "live":
-        end = datetime.fromisoformat("2026-11-30T23:00:00+00:00")
+        if game and datetime.now(UTC) < datetime.fromisoformat(game["recording_start"]):
+            return dict(status="recording_window_not_open")
         seconds = min(seconds, int((end - datetime.now(UTC)).total_seconds()))
         if seconds <= 0:
             return dict(status="recording_window_passed")
@@ -98,7 +147,10 @@ def run(config, output, seconds, mode="live"):
     endpoint = os.environ.get("CHESS_SITE_URL", "").rstrip("/")
     if not token or not endpoint.startswith("https://"):
         raise ValueError("Hosted publisher configuration missing")
-    root = Path(config["bundle_dir"])
+    if game:
+        os.environ["CHESS_GAME_ID"] = game["id"]
+        os.environ["CHESS_SCHEDULED_START"] = game["scheduled_start"]
+    root, bundle_hash = recording_bundle(config)
     for variable in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
         os.environ.pop(variable, None)
     for artifact in config.get("experimental_artifacts", []):
@@ -112,8 +164,6 @@ def run(config, output, seconds, mode="live"):
         os.environ["CHESS_HUMAN_HISTORY"] = history["path"]
     else:
         os.environ.pop("CHESS_HUMAN_HISTORY", None)
-    if digest(root / "bundle.json") != config["bundle_sha256"]:
-        raise ValueError("Hosted bundle changed")
     stop = threading.Event()
     failures = []
     archive = [None]
@@ -139,7 +189,7 @@ def run(config, output, seconds, mode="live"):
             recovered.write_bytes(raw)
             saved = read_events(recovered)
             if any(
-                e["kind"] == "session_start" and e.get("bundle_sha256") != config["bundle_sha256"]
+                e["kind"] == "session_start" and e.get("bundle_sha256") != bundle_hash
                 for e in saved
             ):
                 raise ValueError("Remote checkpoint belongs to a different frozen bundle")
@@ -153,7 +203,7 @@ def run(config, output, seconds, mode="live"):
         events = read_events(path)
         if not events:
             return False
-        value = project(events, config["bundle_sha256"], mode, status)
+        value = project(events, bundle_hash, mode, status)
         if mode == "live" and events[-1]["seq"] != durable_seq[0]:
             checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
             response = requests.post(
@@ -235,7 +285,7 @@ def run(config, output, seconds, mode="live"):
         )
         if (
             mode == "live"
-            and datetime.now(UTC) >= datetime.fromisoformat("2026-11-30T22:59:00+00:00")
+            and datetime.now(UTC) >= end - timedelta(minutes=1)
             and status == "handoff"
         ):
             status = "stopped"
@@ -254,7 +304,7 @@ def main():
     p.add_argument("--seconds", type=int, default=19000)
     p.add_argument("--mode", choices=["live", "preflight"], default="live")
     a = p.parse_args()
-    config = json.loads(Path(a.config).read_text())
+    config = load_config(a.config)
     if a.seconds < 1:
         p.error("seconds must be positive")
     value = setup(config) if a.action == "setup" else run(config, a.out, a.seconds, a.mode)

@@ -1,0 +1,21 @@
+{
+  "extends": "game6-hosted.json",
+  "game": {
+    "id": "gukesh-sindarov-game-7",
+    "round": "7.1",
+    "white": "14205483",
+    "black": "46616543",
+    "scheduled_start": "2026-12-02T14:00:00Z",
+    "recording_start": "2026-12-02T13:00:00Z",
+    "recording_end": "2026-12-02T23:00:00Z",
+    "source": "https://lichess.org/api/stream/broadcast/round/OZYNuhhF.pgn?comments=false&clocks=true",
+    "broadcast_round_id": "OZYNuhhF",
+    "standings": {
+      "kind": "match",
+      "scores": {"14205483": 4, "46616543": 2},
+      "rounds_remaining": 8,
+      "as_of": "2026-11-30T20:00:00Z",
+      "source": "https://worldchampionship.fide.com/schedule"
+    }
+  }
+}
