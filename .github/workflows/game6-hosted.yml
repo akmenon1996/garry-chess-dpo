@@ -51,6 +51,7 @@ jobs:
         with:
           path: research/data/checkpoints
           key: game6-models-v1-${{ hashFiles('research/configs/game6-hosted.json') }}
+          restore-keys: game6-models-v1-
       - uses: actions/cache@v4
         with:
           path: research/data/commentary
@@ -123,6 +124,7 @@ jobs:
         with:
           path: research/data/checkpoints
           key: game6-models-v1-${{ hashFiles('research/configs/game6-hosted.json') }}
+          restore-keys: game6-models-v1-
       - uses: actions/cache@v4
         with:
           path: research/data/commentary

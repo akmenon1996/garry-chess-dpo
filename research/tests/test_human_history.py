@@ -99,3 +99,31 @@ def test_boundary_day_ties_are_kept_and_future_profile_rejected():
     artifact = build([game("2026-11-20")], PLAYERS, "2026-12-01")
     with pytest.raises(ValueError, match="beyond"):
         lookup(artifact, dict(fen=chess.STARTING_FEN, moves=[]), BUNDLE)
+
+
+def test_llm_selection_cannot_displace_the_personal_evidence(monkeypatch):
+    from human_chess.commentary import context, generate
+
+    matches = [
+        game("2026-11-28", round="4.1"),
+        game("2026-11-29", white="b", black="w", result="1-0", round="5.1"),
+    ]
+    history = build(matches, PLAYERS, "2026-11-30", match_games=matches)
+    snapshot = dict(fen=chess.STARTING_FEN, moves=[])
+    human = lookup(history, snapshot, BUNDLE)
+    forecast = dict(
+        ply=0, moves=["e2e4", "d2d4"], forecasts={"dsc-150m": [0.8, 0.2]}, human_context=human
+    )
+    packet, sha, explanations = context(
+        chess.Board(), snapshot, forecast, dict(BUNDLE, primary_model="dsc-150m")
+    )
+    assert all("sources" not in f for facts in packet["evidence"].values() for f in facts)
+    monkeypatch.setattr(
+        "human_chess.commentary.select_evidence",
+        lambda *a: ({"e2e4": ["match_situation"], "d2d4": ["match_situation"]}, {}),
+    )
+    output = generate(packet, sha, explanations, "unused")
+    selected = output["explanations"]["e2e4"]
+    assert selected["text"].startswith("Gukesh has opened with e4")
+    assert "may lean" in selected["text"] and "lost Game 5" in selected["text"]
+    assert "e2 to e4" not in selected["text"]
