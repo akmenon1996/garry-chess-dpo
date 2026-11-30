@@ -35,7 +35,7 @@ def test_features():
     assert len(x[0]) == 18
     assert x[1][0] == pytest.approx(0.2)
     assert x[1][14] == pytest.approx(0.1)
-    assert initial_clock("40/7200:3600+30") is None
+    assert initial_clock("40/7200:3600+30") == 7200
     assert initial_clock("5400+30") == 5400
     assert sum(softmax(np.array([10000, 9999]))) == pytest.approx(1)
 
@@ -92,3 +92,27 @@ def test_engine_clock_and_candidates(tmp_path):
     assert [r["clock"] for r in rows[:3]] == [60, 60, 30]
     assert len(rows[0]["moves"]) == 20
     assert all(r["target"] in r["moves"] for r in rows)
+
+
+@pytest.mark.skipif(not os.environ.get("STOCKFISH"), reason="Set STOCKFISH for engine integration")
+def test_control_override_is_recorded(tmp_path):
+    from human_chess.features import extract
+
+    c, p = fixture(tmp_path)
+    p.write_text(p.read_text().replace("60+1", "90+30"))
+    normalize([p], c, tmp_path / "games")
+    result = extract(
+        tmp_path / "games/games.jsonl",
+        c,
+        os.environ["STOCKFISH"],
+        tmp_path / "features",
+        nodes=10000,
+        min_ply=0,
+        control_overrides={"90+30": "5400+30"},
+    )
+    rows = [json.loads(s) for s in (tmp_path / "features/decisions.jsonl").read_text().splitlines()]
+    assert rows[0]["format"] == "classical"
+    assert rows[0]["clock"] == 5400
+    assert rows[0]["time_control"] == "5400+30"
+    assert rows[0]["original_time_control"] == "90+30"
+    assert result["control_overrides"] == {"90+30": "5400+30"}

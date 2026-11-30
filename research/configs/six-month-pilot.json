@@ -1,0 +1,45 @@
+{
+  "cohort": "data/cohort.csv",
+  "cohort_mode": "retrospective",
+  "months": [
+    "2026-05",
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10"
+  ],
+  "date_from": "2026-05-01",
+  "date_until": "2026-11-01",
+  "format": "classical",
+  "engine": "data/engine/stockfish/stockfish-macos-universal",
+  "nodes": 100000,
+  "policy_kind": "rapid",
+  "device": "cpu",
+  "checkpoint_dir": "data/checkpoints/maia2",
+  "out": "data/six-month-pilot",
+  "sampling": {
+    "games_per_month": 40,
+    "positions_per_game": 8,
+    "min_ply": 16,
+    "seed": 42
+  },
+  "epochs": 15,
+  "min_profile_games": 3,
+  "folds": [
+    {
+      "train_before": "2026-08-01",
+      "test_from": "2026-09-01",
+      "test_before": "2026-10-01"
+    },
+    {
+      "train_before": "2026-09-01",
+      "test_from": "2026-10-01",
+      "test_before": "2026-11-01"
+    }
+  ],
+  "time_control_overrides": {
+    "90+30": "5400+30",
+    "120+30": "7200+30"
+  }
+}

@@ -99,10 +99,24 @@ def normalize(paths, cohort_csv, out_dir):
     people = {p["fide_id"]: p for p in csv.DictReader(open(cohort_csv))}
     coverage = {pid: dict(p, games=0, decisions=0, clock_decisions=0) for pid, p in people.items()}
     counts, seen = Counter(), set()
+
+    class CohortBuilder(chess.pgn.GameBuilder):
+        def end_headers(self):
+            ids = [self.game.headers.get(k, "") for k in ("WhiteFideId", "BlackFideId")]
+            if not any(pid in people for pid in ids) or self.game.headers.get(
+                "Variant", "Standard"
+            ) not in ("Standard", "Chess"):
+                return chess.pgn.SKIP
+            return None
+
+        def handle_error(self, error):
+            # Preserve errors for rejection counts without logging every unrelated record.
+            self.game.errors.append(error)
+
     with (out / "games.jsonl").open("w") as dest:
         for path in paths:
             with pgn_text(path) as f:
-                while (g := chess.pgn.read_game(f)) is not None:
+                while (g := chess.pgn.read_game(f, Visitor=CohortBuilder)) is not None:
                     counts["read"] += 1
                     ids = [g.headers.get(k, "") for k in ("WhiteFideId", "BlackFideId")]
                     if not any(pid in people for pid in ids):
@@ -168,6 +182,8 @@ def normalize(paths, cohort_csv, out_dir):
         inputs=[dict(path=str(p), sha256=digest(p)) for p in paths],
         cohort_sha256=digest(cohort_csv),
         cohort_dates=sorted({p["as_of"] for p in people.values()}),
+        games_sha256=digest(out / "games.jsonl"),
+        coverage_sha256=digest(out / "coverage.csv"),
     )
     (out / "ingest.json").write_text(json.dumps(manifest, indent=2))
     return manifest

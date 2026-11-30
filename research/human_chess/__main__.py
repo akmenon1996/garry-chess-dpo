@@ -45,8 +45,47 @@ def main():
     s.add_argument("--player", default="")
     s.add_argument("--clock", type=float)
     s.add_argument("--nodes", type=int, default=10000)
+    s = sub.add_parser("run")
+    s.add_argument("config")
+    s = sub.add_parser("forecast")
+    s.add_argument("run_dir")
+    s.add_argument("--engine", required=True)
+    s.add_argument("--as-of", required=True)
+    group = s.add_mutually_exclusive_group(required=True)
+    group.add_argument("--fen")
+    group.add_argument("--pgn")
+    s.add_argument("--ply", type=int)
+    s.add_argument("--player", default="")
+    s.add_argument("--clock", type=float)
+    s.add_argument("--opponent-clock", type=float)
+    s.add_argument("--own-elo", type=int, default=2000)
+    s.add_argument("--opponent-elo", type=int, default=2000)
+    s.add_argument(
+        "--mode", choices=["engine", "human", "hybrid", "personal", "clock", "form"], default="form"
+    )
     a = p.parse_args()
-    if a.command == "predict":
+    if a.command == "forecast":
+        from .forecast import forecast
+
+        result = forecast(
+            a.run_dir,
+            a.engine,
+            a.as_of,
+            a.fen,
+            a.pgn,
+            a.ply,
+            a.player,
+            a.clock,
+            a.opponent_clock,
+            a.own_elo,
+            a.opponent_elo,
+            a.mode,
+        )
+    elif a.command == "run":
+        from .pipeline import run
+
+        result = run(a.config)
+    elif a.command == "predict":
         result = predict(a.model, a.fen, a.engine, a.player, a.clock, a.nodes)
     elif a.command == "download":
         result = download(a.url, a.destination, a.license)

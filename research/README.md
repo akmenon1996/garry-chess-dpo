@@ -1,82 +1,98 @@
-# Personalized human chess: first reproducible baseline
+# Personalized human chess pipeline
 
-A lightweight pipeline added to the GarryChess-DPO fork. It downloads source files, builds a dated FIDE cohort, audits tournament coverage, scores all legal moves with Stockfish, trains conditional-logit models, and evaluates later games. It does not load or redistribute upstream model weights or datasets. Code falls under the repository's Apache-2.0 license; source data retains its own terms.
+A runnable research pipeline from public tournament archives to human next-move and outcome forecasts. This fork adds a lightweight implementation under `research/`; it does not use GarryChess-DPO's restricted trained artifacts. Code is subject to repository LICENSE/NOTICE; datasets and optional checkpoints keep their own terms.
 
-## Setup
+## Run the full pilot
 
-Run from `research/` with Python 3.11 or newer:
+Use Python 3.11/3.12 and run from `research/`:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-policy.txt
+.venv/bin/python -m human_chess run configs/six-month-pilot.json
 ```
 
-Download Stockfish for your platform from https://stockfishchess.org/download/ and set `ENGINE` to the extracted executable. Keep it under the ignored `data/` directory. Use the same binary and node budget for training and forecasting. The trial used official Stockfish 19, one thread, 32 MB hash, and 20,000 nodes per position across all legal moves. This budget is for a smoke test, not strong reference analysis.
-
-## Acquire and audit
+Before running, set the config's `engine` to an official Stockfish executable from https://stockfishchess.org/download/ and `cohort` to a dated FIDE cohort CSV. The supplied config uses the existing local November 2026 cohort. To create one:
 
 ```sh
 .venv/bin/python -m human_chess download https://ratings.fide.com/download/standard_rating_list_xml.zip data/raw/fide.zip --license 'FIDE public download; source terms apply'
-# Inspect which monthly list the live URL currently represents before setting --as-of.
+# Inspect the live download page's month before setting --as-of.
 .venv/bin/python -m human_chess cohort data/raw/fide.zip data/cohort.csv --as-of 2026-11-01 --top 200
-.venv/bin/python -m human_chess download https://database.lichess.org/broadcast/lichess_db_broadcast_2026-09.pgn.zst data/raw/2026-09.pgn.zst --license CC-BY-SA-4.0
-.venv/bin/python -m human_chess download https://database.lichess.org/broadcast/lichess_db_broadcast_2026-10.pgn.zst data/raw/2026-10.pgn.zst --license CC-BY-SA-4.0
-.venv/bin/python -m human_chess ingest data/raw/*.pgn.zst --cohort data/cohort.csv --out data/normalized
 ```
 
-Downloads write URL, retrieval date, license label and SHA-256 sidecars. Ingestion writes normalized games, coverage for all cohort members (including zero coverage), and source hashes/rejection counts. It matches only explicit FIDE IDs and skips unknown identities, unfinished games, malformed games and variants. Clock availability in coverage counts recorded post-move readings, not usable predecision clocks. Duplicate complete move sequences on the same date with the same identities are collapsed; different same-day identical games may consequently be collapsed. Conflicting/truncated exports require further reconciliation.
+The FIDE URL changes monthly; preserve the ZIP, retrieval metadata and list date. It is not an open redistribution license. November's top 200 evaluated on earlier games is explicitly retrospective. Historical point-in-time cohort simulation is not implemented.
 
-The live FIDE URL changes. Preserve its original ZIP and source metadata. November's cohort applied to September games is a retrospective cohort, not a historical top-200 simulation. Broadcast file month and actual game date can differ.
+The pilot downloads May–October 2026 official Lichess broadcast files, verifies cached-file hashes, audits coverage, and samples up to 40 classical games per actual month and eight decisions per game using seed 42. Selection is spread by stable hash instead of taking the earliest games. It uses 100,000 Stockfish nodes per position, one thread, 32 MB hash and all legal moves. Increase sample size and node budget for substantive conclusions. Archive month can differ from game date; the configured date interval applies to actual game dates.
 
-Lichess broadcast data: https://database.lichess.org/#broadcasts (CC BY-SA 4.0). Preserve attribution and applicable share-alike terms when sharing derived game records. FIDE's public download is not an assertion of an open redistribution license. Do not commit source archives or player lists by default.
+### Source clock units
 
-## Features, training and evaluation
+PGN specifies seconds, but some broadcast tags contain shorthand such as `90+30`. The pilot explicitly declares `90+30 -> 5400+30` and `120+30 -> 7200+30` in `time_control_overrides`. No hidden heuristic converts all small values. Original and effective tags are retained in each decision and the override mapping is in the manifest. Treat these as source-specific curation assumptions requiring audit for other archives; unknown tags stay excluded from a classical-only run. Strict PGN parsing handles staged controls, increments and moves remaining to time control. Format classification is approximate from first-stage time, not a federation-specific rules engine.
+
+## What the run does
+
+1. Download or hash-check sources; normalize complete cohort games using FIDE IDs. Skip unrelated games efficiently and record malformed/variant/unfinished rejections. Keep original files and source manifests.
+2. Generate cached engine features and all-legal-move choices. Only the board and preceding moves go to Stockfish. Post-move clock readings never feed their own prediction.
+3. Attach probabilities from the pinned official Maia-2 rapid model. Checkpoint SHA-256 and model code/version are recorded. Official release training range ends November 2023; overlapping corpus dates are rejected. This is a documented source claim, not an independent audit of every pretraining record.
+4. Train six move models and a separate outcome baseline. Select regularization and probability temperature on validation games only. Freeze weights for test.
+5. Test September (train through July, validate August) and October (train through August, validate September), without overlapping test windows. Save per-move forecasts and slice reports.
+
+### Move ablations
+
+- `engine`: centipawn-loss softmax with validation-selected temperature.
+- `human`: Maia probabilities with validation-selected temperature.
+- `hybrid`: human-policy prior plus learned engine/move features.
+- `personal`: hybrid plus regularized player style offsets; sparse and unseen players use shared weights. Minimum profile history is configured in selected training games.
+- `clock`: personal model plus clock-pressure interactions.
+- `form`: clock model plus decayed result-minus-Elo-expectation from all available prior-date cohort games, including games not sampled for feature extraction.
+
+Form is a performance proxy, not confidence, causality or decision-quality measurement. Same-day observations are withheld because reliable ordering is unavailable. History includes available games across formats and is incomplete; format-specific form and standardized move-quality history remain future work.
+
+Maia-2 was trained on online rapid/blitz, not elite classical games. FIDE ratings are clamped to its supported 1100–2000 bins; the scales differ. This is an explicit domain-transfer baseline, not a model claiming personalized 2800-level understanding. The adapter floors and renormalizes legal-move probabilities and keeps plausible mistakes available. Mate scores currently use a large numeric sentinel.
+
+### Outcome baseline
+
+A separate regularized three-class model predicts White win/draw/Black win from predecision engine assessment, material, clock difference, ratings, game phase and prior form. Result labels are targets only. Training weights each game equally despite repeated positions; temperature uses validation only. Scores are experimental and require further validation. Move-prediction accuracy does not establish outcome calibration.
+
+## Outputs
+
+Under the configured ignored output directory:
+
+- `run.json`: exact config, file hashes, engine configuration, checkpoint metadata, dependency versions and report fingerprint.
+- `normalized/coverage.csv`: all cohort members including zero coverage; counts are recorded post-move clocks, not necessarily usable predecision values.
+- `features/decisions-human.jsonl`: engine features plus human priors; `engine-cache.sqlite` avoids recomputing known positions.
+- `evaluation/fold-N/`: frozen move models, test predictions, outcome parameters/predictions and reports.
+- `evaluation/report.json`: aggregate/sliced top-1/top-3, NLL, multiclass Brier, calibration bins/ECE, player-macro accuracy and paired game-bootstrap intervals.
+- `RESULTS.md`: short local summary. Statistical intervals do not eliminate sampling and cohort biases.
+
+A later fold can use an earlier test month as validation to simulate rolling deployment. Do not tune global design using the same reported test months and then call them untouched. Keep a new future period for final acceptance.
+
+## Forecast
 
 ```sh
-.venv/bin/python -m human_chess features data/normalized/games.jsonl --cohort data/cohort.csv --engine "$ENGINE" --nodes 20000 --min-ply 20 --max-games-per-month 25 --max-per-game 4 --out data/trial
-.venv/bin/python -m human_chess backtest data/trial/decisions.jsonl --train-before 2026-10-01 --test-before 2026-11-01 --out data/trial/backtest
+.venv/bin/python -m human_chess forecast data/six-month-pilot \
+  --engine "$ENGINE" --as-of 2026-11-29 --player 1503014 \
+  --own-elo 2823 --opponent-elo 2700 --clock 300 --opponent-clock 600 \
+  --fen 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 ```
 
-Remove sample limits for full processing. Selection takes the earliest games per actual calendar month, so trial sampling is not representative. The engine cache is keyed by binary fingerprint, configuration, starting position and preceding moves; no future moves or recorded continuation are passed to the engine. All legal moves are scored, including human mistakes. Scores are from the mover's perspective; mate scores use a fixed large sentinel and should eventually be modeled separately.
+Alternatively use `--pgn game.pgn --ply 30` instead of `--fen`; only the requested prefix is sent to the engine, with predecision clocks reconstructed from that prefix. Supply `--player` explicitly. The forecast requires matching engine/checkpoint fingerprints and a date after the selected model's validation cutoff. FEN-only input cannot reconstruct repetitions. Form uses only corpus games strictly before `--as-of`. JSON forecasts are written to stdout; policy-loader progress goes to stderr. Paths in the config are resolved from the working directory; run the commands from `research/`.
 
-Models compared on identical held-out decisions:
+The earlier independent `download`, `cohort`, `ingest`, `features`, `backtest` and `predict` commands remain available for the original simple linear baseline. Its report is a legacy smoke test, not the new six-model benchmark.
 
-- `engine`: heuristic softmax of centipawn losses, not calibrated human probabilities.
-- `general`: learned shared weights on engine loss/rank and move characteristics.
-- `personal`: shared model plus regularized player-specific style offsets.
-- `context`: personal model plus interactions with predecision clock pressure and a decayed recent-loss estimate.
-
-Weights freeze at the train cutoff. Recent-loss context updates only after prior-date decisions, since same-day ordering is uncertain; in this first version it uses only extracted decisions. No same-day state is learned. Post-move clocks never enter their own prediction. Complex staged time controls have unknown initial clocks rather than guessed values. Later recorded clocks remain usable.
-
-Outputs: model weights, all held-out probabilities, top-1/top-3 accuracy, multiclass Brier score, NLL, calibration buckets, per-player summaries and paired game-bootstrap intervals for personalization's top-1 lift. Training uses a fixed seed. No hyperparameter tuning or validation split is implemented yet; keep a later untouched test period for model development.
-
-## Forecast a new position
+## Verification and remaining limits
 
 ```sh
-.venv/bin/python -m human_chess predict --model data/trial/backtest/model.json --engine "$ENGINE" --nodes 20000 --player 1503014 --clock 120 --fen 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-```
-
-Unknown players use shared weights. This command accepts FEN only: game repetition history and recent-form state are unavailable, and recent form defaults to zero. It is a smoke-test forecasting interface, not equivalent to replay with complete history.
-
-## Verification
-
-```sh
-.venv/bin/python -m pytest tests -q
+.venv/bin/pip install -r requirements.txt
 STOCKFISH="$ENGINE" .venv/bin/python -m pytest tests -q
 ```
 
-Tests cover deduplication, coverage, stable probabilities, future-label isolation of learned weights, empty splits, and real-engine candidate completeness/predecision clocks.
+Without STOCKFISH, real-engine integration tests skip. CI installs Stockfish and exercises them. Tests cover strict control parsing, source overrides, coverage/deduplication, future-label independence, prior-date history, candidate completeness, clock isolation, sparse-player fallback, split overlap and pretrained-date guards. Optional neural inference is verified locally with the official checkpoint; core CI does not download weights.
 
-## Measured trial and remaining work
+Remaining work: wider/historical cohorts, missing-ID reconciliation, source unit audits, conflict/truncated-export reconciliation, per-format form, larger elite datasets and stronger human baselines, independently untouched prospective evaluation, resumable neural enrichment, deeper engine difficulty features, outcome reliability analysis and a user-facing interface. Exact same-day games with identical moves may be collapsed by ingestion. No background training schedule or paid service is configured.
 
-The initial audit read 64,068 records from the September/October 2026 broadcast files and retained 1,812 games involving 150 of the November top 200; 50 had no games in these files. There were 110,228 cohort-player decisions and 109,489 recorded clock readings. This is two-file coverage, not a complete career corpus.
+## Sources and attribution
 
-The bounded feature trial generated 312 decisions, with 212 before October and 100 across 25 October test games. Top-1: engine 48%, general 47%, personal 48%, context 48%. The personalization lift interval includes zero. These tiny, shallow, selected-sample results establish executable plumbing, not model superiority.
-
-Next milestones:
-
-1. Expand historical archives; fix format classification, identity gaps, conflicting exports and dated cohort snapshots.
-2. Add rolling validation/test windows, full-history form, player-balanced reporting and phase/time-control slices.
-3. Integrate a separately licensed human policy (e.g. Maia), with documented training cutoff, then benchmark the engine-augmented neural model.
-4. Improve engine budgets and difficulty features; validate calibration on untouched events.
-5. Train a separate human win/draw/loss model; this pipeline currently predicts moves only.
+- Lichess official broadcasts: https://database.lichess.org/#broadcasts — **CC BY-SA 4.0**, distinct from the online-game CC0 dataset. Preserve attribution and applicable share-alike requirements when sharing records.
+- FIDE downloads: https://ratings.fide.com/download_lists.phtml — source terms apply; raw lists remain local.
+- Maia-2: https://github.com/CSSLab/maia2 — pinned source commit in requirements-policy.txt, official library MIT license, separate artifact terms must be respected. No checkpoint redistribution in this fork.
+- GarryChess-DPO: upstream LICENSE/NOTICE. Upstream artifacts are not consumed or redistributed.

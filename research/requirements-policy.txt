@@ -1,0 +1,3 @@
+# Optional official neural baseline, used by `human_chess run` (Python 3.11/3.12).
+-r requirements.txt
+maia2 @ git+https://github.com/CSSLab/maia2.git@73dcf5009c71018731e9d35bf417a1a9a496efc8
