@@ -62,6 +62,11 @@ def setup(config):
     target.write_bytes(binary)
     target.chmod(0o755)
     history = config.get("human_history")
+    for artifact in config.get("experimental_artifacts", []):
+        try:
+            verified_download(artifact["url"], artifact["path"], artifact["sha256"])
+        except (OSError, ValueError, requests.RequestException) as error:
+            print(json.dumps(dict(experimental_status="unavailable", error=type(error).__name__)))
     if history:
         try:
             verified_download(history["url"], history["path"], history["sha256"])
@@ -94,6 +99,14 @@ def run(config, output, seconds, mode="live"):
     if not token or not endpoint.startswith("https://"):
         raise ValueError("Hosted publisher configuration missing")
     root = Path(config["bundle_dir"])
+    for variable in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+        os.environ.pop(variable, None)
+    for artifact in config.get("experimental_artifacts", []):
+        if artifact.get("variable") not in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+            raise ValueError("Unexpected experimental environment target")
+        if Path(artifact["path"]).exists() and digest(artifact["path"]) == artifact["sha256"]:
+            os.environ[artifact["variable"]] = artifact["path"]
+    os.environ["CHESS_PROGRESSIVE_ENGINE"] = "1" if config.get("progressive_engine") else "0"
     history = config.get("human_history")
     if history and Path(history["path"]).exists() and digest(history["path"]) == history["sha256"]:
         os.environ["CHESS_HUMAN_HISTORY"] = history["path"]
@@ -104,6 +117,7 @@ def run(config, output, seconds, mode="live"):
     stop = threading.Event()
     failures = []
     archive = [None]
+    personas_saved = [False]
     archive_retry = [0.0]
     durable_seq = [-1]
     path = Path(output) / "events.jsonl"
@@ -170,6 +184,15 @@ def run(config, output, seconds, mode="live"):
 
                 if archive[0] is None:
                     archive[0] = connect()
+                persona_path = os.environ.get("CHESS_PERSONAS")
+                if persona_path and not personas_saved[0]:
+                    persona_sha=digest(persona_path)
+                    archive[0].save_personas(
+                        json.loads(Path(persona_path).read_text()), persona_sha
+                    )
+                    count=archive[0].database['player_profiles'].count_documents({'artifact_sha256':persona_sha})
+                    print(json.dumps(dict(persona_archive=dict(profiles=count,artifact_sha256=persona_sha))),flush=True)
+                    personas_saved[0]=True
                 archive[0].save(events, value)
             except Exception as error:
                 # Never log driver messages: they may contain connection details.

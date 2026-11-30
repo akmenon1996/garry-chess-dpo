@@ -141,6 +141,8 @@ def grounded(board, ranked, analysis=None, human_context=None):
         if personal:
             preferred = [
                 "personal_repertoire",
+                "observed_tendency",
+                "opening_familiarity",
                 "match_situation",
                 "familiar_after_loss",
                 "recent_same_choice",
@@ -277,7 +279,12 @@ def generate(packet, context_hash, explanations, endpoint):
         facts = {f["id"]: f for f in explanations[uci]["facts"]}
         human = [
             id
-            for id in ["personal_repertoire", "match_situation", "familiar_after_loss"]
+            for id in [
+                "personal_repertoire",
+                "observed_tendency",
+                "match_situation",
+                "familiar_after_loss",
+            ]
             if id in facts
         ]
         if human:

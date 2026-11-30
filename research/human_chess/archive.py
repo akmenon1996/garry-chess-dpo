@@ -125,11 +125,14 @@ def documents(events, state):
                 ("engine_analysis", "engine_options", "stockfish"),
                 ("conditional_rollout", "lines", "dsc-150m"),
             ]:
+                if field not in extra["data"]:
+                    continue
                 doc = dict(
                     base(event, position_id),
                     kind=kind,
                     model=model,
                     data=extra["data"].get(field, []),
+                    search=extra["data"].get("search"),
                     budget=extra["data"].get("engine_budget")
                     if kind == "engine_analysis"
                     else dict(
@@ -196,6 +199,48 @@ class MongoArchive:
                 existing = database[collection].index_information()
                 if not any(list(index.get("key", [])) == keys for index in existing.values()):
                     database[collection].create_index(keys, **options)
+
+    def save_personas(self, artifact, artifact_sha):
+        """Versioned player history; independent of live-game score documents."""
+        marker = "persona:" + artifact_sha
+        if marker in self.saved:
+            return
+        snapshots = self.database["player_context_snapshots"]
+        if snapshots.find_one({"_id": artifact_sha}, {"_id": 1}):
+            self.saved.add(marker)
+            return
+        from pymongo import UpdateOne
+
+        profiles = self.database["player_profiles"]
+        profiles.create_index([("player_id", 1), ("cutoff", -1)])
+        operations = []
+        for pid, profile in artifact["profiles"].items():
+            row = dict(
+                _id=artifact_sha + ":" + pid,
+                player_id=pid,
+                cutoff=artifact["cutoff"],
+                artifact_sha256=artifact_sha,
+                data={k: v for k, v in profile.items() if k != "positions"},
+                source=artifact["source"],
+                license=artifact["license"],
+            )
+            operations.append(UpdateOne({"_id": row["_id"]}, {"$setOnInsert": row}, upsert=True))
+        if operations:
+            profiles.bulk_write(operations, ordered=False)
+        snapshots.update_one(
+            {"_id": artifact_sha},
+            {
+                "$setOnInsert": dict(
+                    cutoff=artifact["cutoff"],
+                    coverage=artifact["coverage"],
+                    source=artifact["source"],
+                    license=artifact["license"],
+                    profiles=len(operations),
+                )
+            },
+            upsert=True,
+        )
+        self.saved.add(marker)
 
     def save(self, events, state):
         docs = documents(events, state)

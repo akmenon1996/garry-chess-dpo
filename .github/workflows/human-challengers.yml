@@ -1,0 +1,69 @@
+name: Isolated human-model challenger audit
+on:
+  push:
+    branches: [codex/adaptive-human-lab]
+    paths: [.github/workflows/human-challengers.yml]
+  workflow_dispatch:
+    inputs:
+      model:
+        type: choice
+        options: [toby, allie]
+        required: true
+      limit:
+        type: string
+        default: '176'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(inputs.model == 'toby' && '["toby"]' || inputs.model == 'allie' && '["allie"]' || '["toby","allie"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.model == 'toby' && '3.11' || '3.12' }}
+      - name: Install isolated CPU inference environment
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          if [ "$MODEL" = 'toby' ]; then
+            python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+            python -m pip install numpy==1.26.4 python-chess requests zstandard
+          else
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+            python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+            python -m pip install 'numpy>=2,<3' python-chess requests zstandard huggingface_hub
+            python -m pip install --no-deps git+https://github.com/y0mingzhang/allie@53e4de8fe256ffe8734a5ff1cb334854c4e1cdf4
+            python -m pip install 'allie-fast @ git+https://github.com/y0mingzhang/allie@53e4de8fe256ffe8734a5ff1cb334854c4e1cdf4#subdirectory=rust/allie-fast'
+          fi
+      - name: Download fingerprinted diagnostic corpus
+        working-directory: research
+        run: |
+          mkdir -p data/challenger-audit
+          curl --fail --location --retry 3 https://github.com/akmenon1996/garry-chess-dpo/releases/download/adaptive-lab-2026-11-30/challenger-corpus.json --output data/challenger-audit/corpus.json
+      - name: Compare full legal move probabilities
+        working-directory: research
+        env:
+          MODEL: ${{ matrix.model }}
+          LIMIT: ${{ inputs.limit || '176' }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: python -m human_chess.external_benchmark --model "$MODEL" --limit "$LIMIT" --corpus data/challenger-audit/corpus.json --corpus-sha 2d2bfdefdff7a87f2ed9f5d5c6ad43ab505404e12e5987e364bdae40d0e2429b --out data/challenger-audit/result
+      - name: Record dependency versions
+        if: always()
+        run: python -m pip freeze > research/data/challenger-audit/dependencies.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: challenger-${{ matrix.model }}
+          path: |
+            research/data/challenger-audit/result/report.json
+            research/data/challenger-audit/result/predictions.jsonl
+            research/data/challenger-audit/dependencies.txt
+          if-no-files-found: warn

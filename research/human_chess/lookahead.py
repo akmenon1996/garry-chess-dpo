@@ -75,7 +75,7 @@ def beam_lines(
     ]
 
 
-def analyze(predictor, snapshot, forecast, is_current=lambda: True):
+def analyze(predictor, snapshot, forecast, is_current=lambda: True, include_engine=True):
     if predictor.challenger is None or not is_current():
         return None
     b = predictor.bundle
@@ -95,6 +95,8 @@ def analyze(predictor, snapshot, forecast, is_current=lambda: True):
     )
     if lines is None or not is_current():
         return None
+    if not include_engine:
+        return dict(key=forecast['key'],ply=forecast['ply'],lines=lines,depth=5,beam_width=3)
     info = predictor.engine.analyse(
         board,
         chess.engine.Limit(nodes=1_000_000, time=1.0),

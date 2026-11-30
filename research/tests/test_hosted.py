@@ -60,6 +60,43 @@ def test_preflight_never_claims_prospective_scores(tmp_path):
     journal.close()
 
 
+def test_progressive_projection_merges_rollouts_and_only_committed_search_versions(tmp_path):
+    journal, p = ledger(tmp_path, "preflight")
+    journal.append("prediction_committed", prediction_seq=p["seq"])
+
+    def option(uci, san, cp):
+        return dict(
+            uci=uci,
+            san=san,
+            white_cp=cp,
+            white_mate=None,
+            depth=12,
+            pv=[],
+            human_probability=0.2,
+            human_rank=2,
+            legal_move_count=20,
+        )
+
+    def add(data, commit=True):
+        a = journal.append("analysis", prediction_seq=p["seq"], data=data)
+        if commit:
+            journal.append("analysis_committed", analysis_seq=a["seq"])
+
+    add(dict(engine_options=[option("e2e4", "e4", 20)], search=dict(version=1)))
+    add(dict(lines=[{"steps": [], "probability": 0.1}], depth=5, beam_width=3))
+    add(dict(engine_options=[option("d2d4", "d4", 30)], search=dict(version=2)))
+    add(dict(engine_options=[option("e2e4", "e4", 999)], search=dict(version=99)), False)
+    state = project(journal.events, "frozen", "preflight", "preflight")
+    analysis = state["analysis"]
+    assert len(analysis["engine_history"]) == 2 and analysis["search"]["version"] == 2
+    assert (
+        analysis["engine_options"][0]["san"] == "d4" and analysis["lines"][0]["probability"] == 0.1
+    )
+    assert state["current_prediction"]["models"]["dsc-150m"][0]["san"] == "e4"
+    assert state["summary"]["scored"] == 0
+    journal.close()
+
+
 def test_evaluation_refuses_primary_change_in_ledger(tmp_path):
     journal, _ = ledger(tmp_path)
     journal.append("session_start", primary_model="other")
