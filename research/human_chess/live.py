@@ -158,6 +158,16 @@ class Predictor:
                 raise ValueError("Frozen primary checkpoint changed")
             if b.get("primary_model") != spec["spec"]["name"]:
                 raise ValueError("Primary model designation differs from checkpoint")
+        self.human_history = None
+        history_path = os.environ.get("CHESS_HUMAN_HISTORY")
+        if history_path:
+            try:
+                history = json.loads(Path(history_path).read_text())
+                if history.get("schema_version") != 1 or history["cutoff"] > b["cutoff"]:
+                    raise ValueError("Invalid historical context")
+                self.human_history = history
+            except (OSError, ValueError, KeyError):
+                pass  # Missing commentary context cannot stop forecasting.
         self.policy = MaiaPolicy(b["checkpoint_dir"], b["policy"]["kind"], b["policy"]["device"])
         if self.policy.metadata["checkpoint_sha256"] != b["policy"]["checkpoint_sha256"]:
             raise ValueError("Checkpoint changed")
@@ -237,7 +247,16 @@ class Predictor:
             signal_packet = export_signals(row, self.models, forecasts, b)
         except Exception:
             signal_packet = None  # Optional inspection must not suppress a primary forecast.
+        human_context = None
+        if self.human_history:
+            from .human_history import lookup
+
+            try:
+                human_context = lookup(self.human_history, s, b, row["clock"])
+            except (ValueError, KeyError, TypeError):
+                pass
         return dict(
+            human_context=human_context,
             signals=signal_packet,
             key=position_key(s["fen"], s["moves"]),
             ply=len(s["moves"]),
@@ -423,6 +442,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "lookahead.py",
                 "public_state.py",
                 "commentary.py",
+                "human_history.py",
                 "signals.py",
             ]
         },

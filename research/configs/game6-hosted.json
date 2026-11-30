@@ -8,5 +8,10 @@
     "archive_sha256": "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
     "member": "stockfish/stockfish-linux-x86-64-universal",
     "binary_sha256": "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
+  },
+  "human_history": {
+    "path": "data/commentary/player-history.json",
+    "url": "https://github.com/akmenon1996/garry-chess-dpo/releases/download/human-context-game6-v1/player-history-2026-11-30.json",
+    "sha256": "84e9c26e221cfeb40fce048d363fd90fd62f07c3aae3d33f7f18ff5b1bd04bf9"
   }
 }
