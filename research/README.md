@@ -1,5 +1,8 @@
 # Personalized human chess pipeline
 
+For the isolated Maia-3/DSC comparison and Mac correctness checks, see
+[Elite policy benchmark](ELITE_POLICY_BENCHMARK.md). It preserves the frozen live setup.
+
 A runnable research pipeline from public tournament archives to human next-move and outcome forecasts. This fork adds a lightweight implementation under `research/`; it does not use GarryChess-DPO's restricted trained artifacts. Code is subject to repository LICENSE/NOTICE; datasets and optional checkpoints keep their own terms.
 
 ## Run the full pilot

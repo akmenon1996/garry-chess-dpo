@@ -1,0 +1,40 @@
+{
+  "baseline_data": "../../garry-chess-dpo/research/data",
+  "cache": "../../chess-policy-cache",
+  "out": "data/elite-policy-benchmark",
+  "broader_from": "2026-10-06",
+  "broader_until": "2026-11-01",
+  "baselines": ["engine", "human", "hybrid", "personal"],
+  "devices": ["cpu", "mps"],
+  "threads": 2,
+  "warmup_positions": 5,
+  "bootstrap_samples": 2000,
+  "policies": [
+    {
+      "name": "maia3-79m",
+      "code_revision": "1e13597c42d4858b7cfd7cfdae01e297263364b2",
+      "model_revision": "a107d6ceb7b298cb04ae1da4edffe2939858b894",
+      "checkpoint": "hf/models--UofTCSSLab--Maia3-79M/snapshots/a107d6ceb7b298cb04ae1da4edffe2939858b894/maia3-79m.pt",
+      "expected_sha256": "3fc6181d5db789b45a15305732148757ae74efa3e0028e81ba335b462dac45c2",
+      "evaluation_after": "2025-07-31",
+      "boundary_basis": "Model card states training January2023-July2025.",
+      "source": "https://huggingface.co/UofTCSSLab/Maia3-79M/blob/a107d6ceb7b298cb04ae1da4edffe2939858b894/README.md"
+    },
+    {
+      "name": "dsc-23m",
+      "code_revision": "229ef4291c38c088a9fd3a410e4c0e926a20cea1",
+      "model_revision": "0913bee6b3ecc679252bfc82f3d7b2f406a2aa67",
+      "evaluation_after": "2026-10-05",
+      "boundary_basis": "Conservative temporal boundary: authors assert all training games precede F0b(Sep1-Oct5,2026). Exact training manifest unpublished; choose dates after entire F0b interval.",
+      "source": "https://huggingface.co/ChessDS/DSC-23M/blob/0913bee6b3ecc679252bfc82f3d7b2f406a2aa67/README.md"
+    },
+    {
+      "name": "dsc-150m",
+      "code_revision": "229ef4291c38c088a9fd3a410e4c0e926a20cea1",
+      "model_revision": "e4b9cba0cd4fcdaecb675d087cdf05827528887f",
+      "evaluation_after": "2026-10-05",
+      "boundary_basis": "Conservative temporal boundary based on author's post-training F0b assertion, not an independently audited training manifest.",
+      "source": "https://huggingface.co/ChessDS/DSC-150M/blob/e4b9cba0cd4fcdaecb675d087cdf05827528887f/README.md"
+    }
+  ]
+}
