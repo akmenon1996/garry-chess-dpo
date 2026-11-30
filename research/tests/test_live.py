@@ -165,3 +165,32 @@ def test_outcome_diagnostics_wait_for_final_result():
     a[-1]["result"] = "1-0"
     result = evaluate(a)["outcome_diagnostics"]
     assert result["n"] == 1 and result["mean_brier"] == pytest.approx(0.42)
+
+
+def test_retrospective_form_excludes_current_and_future_results(tmp_path):
+    from human_chess.live import retrospective_form
+
+    history = tmp_path / "history.jsonl"
+    history.write_text("")
+
+    def result(date, score, gid):
+        return dict(
+            id=gid,
+            date=date,
+            players=["1", "2"],
+            headers=dict(Result=score, WhiteElo="2700", BlackElo="2700"),
+        )
+
+    b = dict(
+        players={"1": {}, "2": {}},
+        prior_match_games=[
+            result("2026-11-26", "1/2-1/2", "3"),
+            result("2026-11-28", "1-0", "4"),
+            result("2026-11-29", "0-1", "5"),
+        ],
+    )
+    a = retrospective_form(b, history, "2026-11-28")
+    assert a["1"]["games"] == 1 and a["1"]["residual"] == 0
+    b["prior_match_games"][1]["headers"]["Result"] = "0-1"
+    assert retrospective_form(b, history, "2026-11-28") == a
+    assert retrospective_form(b, history, "2026-11-29")["1"]["games"] == 2

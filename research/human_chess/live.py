@@ -216,7 +216,7 @@ class Predictor:
         )
 
 
-def evaluate(events, prediction_mode="live"):
+def evaluate(events, prediction_mode="live", min_ply=0, player=None):
     views = [e for e in events if e["kind"] == "snapshot"]
     if not views:
         return dict(observed=0, scored=0, missed=0, models={})
@@ -234,10 +234,18 @@ def evaluate(events, prediction_mode="live"):
     scored = 0
     missed = 0
     corrections = 0
+    eligible_total = 0
     for a, b in zip(views, views[1:]):
         if b["moves"][: len(a["moves"])] != a["moves"]:
             corrections += 1
-    for ply in range(initial, len(moves)):
+    for ply in range(max(initial, min_ply), len(moves)):
+        if player is not None:
+            white_moves = chess.Board(fen).turn == chess.WHITE
+            side_white = white_moves != bool(ply % 2)
+            mover = final.get("headers", {}).get("WhiteFideId" if side_white else "BlackFideId")
+            if mover != player:
+                continue
+        eligible_total += 1
         prefix = moves[:ply]
         key = position_key(fen, prefix)
         first = next(
@@ -300,7 +308,9 @@ def evaluate(events, prediction_mode="live"):
             v[field] /= v["n"]
     return dict(
         prediction_mode=prediction_mode,
-        observed=max(len(moves) - initial, 0),
+        observed=eligible_total,
+        min_ply=min_ply,
+        player=player,
         scored=scored,
         missed=missed,
         models=totals,
@@ -493,8 +503,12 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
     return report
 
 
-def rehearse(bundle_dir, pgn_path, output, positions=20):
+def rehearse(bundle_dir, pgn_path, output, positions=20, as_of=None, history_path=None):
     """Prefix-only offline rehearsal; never eligible as prospective evidence."""
+    if as_of is None or history_path is None:
+        raise ValueError(
+            "Retrospective validation requires an explicit as-of date and history source"
+        )
     out = Path(output)
     out.mkdir(parents=True, exist_ok=True)
     if (out / "events.jsonl").exists():
@@ -518,6 +532,7 @@ def rehearse(bundle_dir, pgn_path, output, positions=20):
     # Rehearsal may have opposite colours; preserve identities in a separate local bundle.
     # The board and clock prefixes are reconstructed directly and no future moves
     # are supplied to the predictor. The source file remains available for scoring.
+    predictor.bundle["form"] = retrospective_form(predictor.bundle, history_path, as_of)
     node = prefix
 
     def view():
@@ -525,7 +540,7 @@ def rehearse(bundle_dir, pgn_path, output, positions=20):
         return dict(
             fen=prefix.board().fen(),
             moves=[n.move.uci() for n in prefix.mainline()],
-            result="*",
+            result=prefix.headers.get("Result", "*"),
             headers=dict(prefix.headers),
             pgn=text,
             pgn_sha256=hashlib.sha256(text.encode()).hexdigest(),
@@ -547,12 +562,47 @@ def rehearse(bundle_dir, pgn_path, output, positions=20):
             node = node.add_variation(observed.move)
             node.comment = observed.comment
             ledger.append("snapshot", received_ns=time.monotonic_ns(), **view())
+        if positions is None or positions >= len(nodes):
+            prefix.headers["Result"] = source_game.headers.get("Result", "*")
+            ledger.append("snapshot", received_ns=time.monotonic_ns(), **view())
         result = evaluate(ledger.events, prediction_mode="replay")
+        result["after_first_8_moves"] = evaluate(
+            ledger.events, prediction_mode="replay", min_ply=16
+        )
+        result["by_player"] = {
+            pid: evaluate(ledger.events, prediction_mode="replay", player=pid)
+            for pid in predictor.bundle["players"]
+        }
         result["mean_prediction_seconds"] = sum(durations) / len(durations) if durations else None
         result["max_prediction_seconds"] = max(durations) if durations else None
         result["prospective_scored"] = evaluate(ledger.events)["scored"]
+        result["validation_as_of"] = as_of
+        result["history_sha256"] = digest(history_path)
+        result["form_context"] = predictor.bundle["form"]
+        result["original_round"] = source_game.headers.get("Round")
+        result["models_sha256"] = predictor.bundle["models_sha256"]
         (out / "summary.json").write_text(json.dumps(result, indent=2))
         return result
     finally:
         predictor.close()
         ledger.close()
+
+
+def retrospective_form(bundle, history_path, as_of):
+    """Reconstruct prior-date form without using the held-out game's result."""
+    from datetime import date
+
+    from .history import prior_form
+
+    date.fromisoformat(as_of)
+    history = [json.loads(s) for s in open(history_path)]
+    history.extend(bundle.get("prior_match_games", []))
+    seen = set()
+    eligible = []
+    for g in history:
+        if g["date"] >= as_of or g.get("id") in seen:
+            continue
+        seen.add(g.get("id"))
+        eligible.append(g)
+    forms = prior_form(eligible + [dict(date=as_of, players=list(bundle["players"]), headers={})])
+    return {pid: forms[(as_of, pid)] for pid in bundle["players"]}

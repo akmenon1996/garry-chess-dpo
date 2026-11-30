@@ -48,3 +48,14 @@ The launcher checks the frozen fingerprint, launch window and existing process/l
 Real scheduled-feed preflight produced a snapshot, prediction and durable commit. Completed Game 5 was replayed for 20 prefixes, averaging about 0.10 seconds per forecast (maximum about 0.64 seconds); every replay prediction was marked non-prospective. These timings cover the measured rehearsal, not a latency guarantee. The unit/integration suite covers hash corruption, duplicate writers, stream frames, wrong players, late/uncommitted predictions, skipped moves, restarts, corrections and bundle mismatch.
 
 Outputs currently contain preflight/rehearsal only. No live score is claimed before Game 6 happens. Scheduled automation IDs: `start-game-6-live-chess-validation` and `review-game-6-live-validation-results`.
+
+## Completed full-game retrospective validation
+
+Games 4 and 5 (November 28 and 29) were subsequently replayed in full with unchanged profiles/shared weights and historical form reconstructed strictly before each target date. All 160 player moves were scored as retrospective only. Combined top-1: engine52.5%, hybrid55.0%, personal55.0%; hybrid log loss1.324 vs engine1.687. Game4 personal46.3% vs engine58.2%; Game5 personal61.3% vs engine48.4%. Personalization does not improve aggregate top-1 over hybrid in these two games.
+
+Reusable command from research/:
+```sh
+.venv/bin/python -m human_chess replay-validation data/live-2026-11-30/frozen-final data/live-2026-11-30/game4.pgn --as-of 2026-11-28 --history data/six-month-pilot/normalized/games.jsonl --out data/live-2026-11-30/new-game4-validation
+```
+
+The optional after-first-eight-full-moves slice is exploratory, not a newly chosen primary live metric. Historical replay scores must not be presented as prospective evidence. Tomorrow's frozen bundle was not retuned using these replay results.

@@ -86,8 +86,19 @@ def main():
     s.add_argument("--match-pgn", required=True)
     s.add_argument("--history", required=True)
     s.add_argument("--out", required=True)
+    s = sub.add_parser("replay-validation")
+    s.add_argument("bundle_dir")
+    s.add_argument("pgn")
+    s.add_argument("--as-of", required=True)
+    s.add_argument("--history", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--positions", type=int)
     a = p.parse_args()
-    if a.command == "freeze-match-form":
+    if a.command == "replay-validation":
+        from .live import rehearse
+
+        result = rehearse(a.bundle_dir, a.pgn, a.out, a.positions, a.as_of, a.history)
+    elif a.command == "freeze-match-form":
         from .match import freeze_recent_form
 
         result = freeze_recent_form(a.bundle_dir, a.tournament, a.match_pgn, a.history, a.out)
