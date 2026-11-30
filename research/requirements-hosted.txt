@@ -1,2 +1,3 @@
 -r requirements-challengers.txt
 -r requirements-policy.txt
+pymongo[srv]>=4.18,<5

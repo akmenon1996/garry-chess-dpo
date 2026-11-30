@@ -407,6 +407,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "challenger_policies.py",
                 "lookahead.py",
                 "public_state.py",
+                "commentary.py",
             ]
         },
     )
@@ -513,6 +514,11 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
     fallback = threading.Thread(target=backup, daemon=True)
     fallback.start()
     predictor = None
+    commentator = None
+    if os.environ.get("CHESS_COMMENTARY_URL"):
+        from .commentary import CommentaryWorker
+
+        commentator = CommentaryWorker(ledger, stop, os.environ["CHESS_COMMENTARY_URL"])
     seen = {e["forecast"]["key"] for e in ledger.events if e["kind"] == "prediction"}
     try:
         predictor = Predictor(root)
@@ -532,6 +538,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 # This marker is stamped only AFTER forecast probabilities have been fsynced.
                 ledger.append("prediction_committed", prediction_seq=prediction["seq"])
                 seen.add(key)
+                extra = None
                 if getattr(predictor, "challenger", None) is not None and updates.empty():
                     from .lookahead import analyze
 
@@ -550,6 +557,8 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                     except Exception as error:
                         # Optional analysis cannot invalidate an already committed primary forecast.
                         ledger.append("analysis_error", error=type(error).__name__)
+                if commentator:
+                    commentator.submit(s, forecast, predictor.bundle, extra, prediction["seq"])
                 (out / "summary.json").write_text(
                     json.dumps(evaluate(list(ledger.events)), indent=2)
                 )
@@ -561,12 +570,18 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
             predictor.close()
         # The collector may block awaiting network input; it is daemonized. Its writes
         # are guarded; leave file open until it exits rather than racing a close.
+        if commentator:
+            commentator.thread.join(timeout=2)
         worker.join(timeout=0.2)
         fallback.join(timeout=0.2)
         ledger.append("session_end", mode=mode)
         report = evaluate(list(ledger.events), prediction_mode=mode)
         (out / "summary.json").write_text(json.dumps(report, indent=2))
-        if not worker.is_alive() and not fallback.is_alive():
+        if (
+            not worker.is_alive()
+            and not fallback.is_alive()
+            and (not commentator or not commentator.thread.is_alive())
+        ):
             ledger.close()
     return report
 

@@ -1,0 +1,10 @@
+{
+  "directory": "data/commentary",
+  "runtime_url": "https://github.com/ggml-org/llama.cpp/releases/download/b12855/llama-b12855-bin-ubuntu-x64.tar.gz",
+  "runtime_sha256": "597cf9741864b0290ec966aa79787b31581f157e12b6d0bf38c39272ff1dd900",
+  "model_url": "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/1c0b5292de5ccd62235595d1557c0d70d46c3d9d/Qwen3.5-0.8B-Q4_0.gguf",
+  "model_sha256": "57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf",
+  "model_license": "Apache-2.0",
+  "model_source": "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF",
+  "purpose": "Select verified evidence for commentary, never predict chess moves or invent free-form rationale."
+}

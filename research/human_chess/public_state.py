@@ -1,12 +1,14 @@
 """Explicit public projection of committed ledger events; no local paths or credentials."""
 
 import io
+import os
 from datetime import UTC, datetime
 
 import chess
 import chess.pgn
 import numpy as np
 
+from .commentary import grounded
 from .live import evaluate, position_key
 
 
@@ -70,7 +72,7 @@ def project(events, bundle_hash, mode="live", status="running"):
     views = [e for e in events if e["kind"] == "snapshot"]
     state = dict(
         schema_version=1,
-        match_id="gukesh-sindarov-game-6",
+        match_id=os.environ.get("CHESS_GAME_ID", "gukesh-sindarov-game-6"),
         mode=mode,
         primary_model="dsc-150m",
         status=status,
@@ -92,6 +94,12 @@ def project(events, bundle_hash, mode="live", status="running"):
     if not views:
         return state
     latest = views[-1]
+    headers = latest.get("headers", {})
+    state["player_ids"] = [headers.get("WhiteFideId"), headers.get("BlackFideId")]
+    state["players"] = dict(
+        white=dict(name=headers.get("White", "White"), id=headers.get("WhiteFideId")),
+        black=dict(name=headers.get("Black", "Black"), id=headers.get("BlackFideId")),
+    )
     board = chess.Board(latest["fen"])
     for move in latest["moves"]:
         state["played_moves"].append(board.san(chess.Move.from_uci(move)))
@@ -111,6 +119,14 @@ def project(events, bundle_hash, mode="live", status="running"):
         e["prediction_seq"]: (e, analysis_commits[e["seq"]])
         for e in events
         if e["kind"] == "analysis" and e["seq"] in analysis_commits
+    }
+    commentary_commits = {
+        e["commentary_seq"] for e in events if e["kind"] == "commentary_committed"
+    }
+    commentary = {
+        e["prediction_seq"]: e["data"]
+        for e in events
+        if e["kind"] == "commentary" and e["seq"] in commentary_commits
     }
     for event in events:
         if event["kind"] != "prediction" or event["seq"] not in commits:
@@ -154,11 +170,20 @@ def project(events, bundle_hash, mode="live", status="running"):
         extra = analyses.get(event["seq"])
         if extra:
             entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
+        entry["explanations"] = grounded(before, ranked, entry.get("analysis"))
+        selected = commentary.get(event["seq"])
+        if selected and selected.get("key") == f["key"]:
+            entry["explanations"].update(selected["explanations"])
         state["history"].append(entry)
         if ply == 0 and state["pregame_outcome"] is None:
             state["pregame_outcome"] = entry["outcome"]
         if f["key"] == current_key and latest["result"] == "*":
-            state["current_prediction"] = dict(models=ranked, committed_at=commit["utc"], ply=ply)
+            state["current_prediction"] = dict(
+                models=ranked,
+                committed_at=commit["utc"],
+                ply=ply,
+                explanations=entry["explanations"],
+            )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")
     cursor = chess.Board(latest["fen"])
