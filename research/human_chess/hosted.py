@@ -121,13 +121,6 @@ def run(config, output, seconds, mode="live"):
         if not events:
             return False
         value = project(events, config["bundle_sha256"], mode, status)
-        response = requests.post(
-            endpoint + "/api/update",
-            json=value,
-            headers={"Authorization": "Bearer " + token},
-            timeout=(10, 20),
-        )
-        response.raise_for_status()
         if mode == "live":
             checkpoint = "".join(json.dumps(e) + "\n" for e in events).encode()
             response = requests.post(
@@ -141,6 +134,14 @@ def run(config, output, seconds, mode="live"):
                 timeout=(10, 30),
             )
             response.raise_for_status()
+        # Recoverable state must be durable before its public projection advances.
+        response = requests.post(
+            endpoint + "/api/update",
+            json=value,
+            headers={"Authorization": "Bearer " + token},
+            timeout=(10, 20),
+        )
+        response.raise_for_status()
         return True
 
     def updater():
@@ -163,7 +164,9 @@ def run(config, output, seconds, mode="live"):
         return result
     finally:
         stop.set()
-        thread.join(timeout=25)
+        thread.join(timeout=80)
+        if thread.is_alive():
+            raise RuntimeError("Publisher did not stop; refusing concurrent final update")
         status = (
             "completed"
             if result and result.get("final_result") in ["1-0", "0-1", "1/2-1/2"]

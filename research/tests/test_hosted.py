@@ -96,3 +96,35 @@ def test_frozen_archive_cannot_escape_directory(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="archive contents"):
         setup(config)
     assert not (tmp_path / "escape").exists()
+
+
+def test_checkpoint_is_durable_before_public_state_advances(tmp_path, monkeypatch):
+    from human_chess.hosted import run
+
+    root = tmp_path / "bundle"
+    root.mkdir()
+    raw = b"{}"
+    (root / "bundle.json").write_bytes(raw)
+    config = dict(bundle_dir=str(root), bundle_sha256=hashlib.sha256(raw).hexdigest())
+    monkeypatch.setenv("CHESS_SITE_URL", "https://example.invalid")
+    monkeypatch.setenv("CHESS_PUBLISH_TOKEN", "test-only-secret")
+    monkeypatch.setattr(
+        "human_chess.hosted.requests.get", lambda *a, **k: SimpleNamespace(status_code=404)
+    )
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url.rsplit("/", 1)[-1])
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    def recorder(*args, **kwargs):
+        journal, prediction = ledger(tmp_path / "session")
+        journal.append("prediction_committed", prediction_seq=prediction["seq"])
+        result = evaluate(journal.events)
+        journal.close()
+        return result
+
+    monkeypatch.setattr("human_chess.hosted.requests.post", post)
+    monkeypatch.setattr("human_chess.hosted.run_live", recorder)
+    run(config, tmp_path / "session", 2)
+    assert calls == ["checkpoint", "update"]
