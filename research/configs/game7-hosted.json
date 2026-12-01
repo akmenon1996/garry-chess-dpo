@@ -13,10 +13,45 @@
     "broadcast_round_id": "OZYNuhhF",
     "standings": {
       "kind": "match",
-      "scores": {"14205483": 4, "46616543": 2},
+      "scores": {
+        "14205483": 4,
+        "46616543": 2
+      },
       "rounds_remaining": 8,
       "as_of": "2026-11-30T20:00:00Z",
       "source": "https://worldchampionship.fide.com/schedule"
-    }
+    },
+    "head_to_head": [
+      {
+        "round": 1,
+        "url": "https://lichess.org/api/broadcast/round/xLgOJ6cb.pgn?comments=false&clocks=true",
+        "sha256": "c13504d1019ee5886e28a4e72138a9a7cfb754763691eeb5678d90ec5c547b65"
+      },
+      {
+        "round": 2,
+        "url": "https://lichess.org/api/broadcast/round/L3j03TZq.pgn?comments=false&clocks=true",
+        "sha256": "0cbd4dc6d544bceb31c41df040139b9ca1497c659506ec082d8415fa05ff048a"
+      },
+      {
+        "round": 3,
+        "url": "https://lichess.org/api/broadcast/round/fnmEB1kH.pgn?comments=false&clocks=true",
+        "sha256": "065667b9670a9af7be4800b3a950e1b6e10e0168c6b48e04dcf3251da4d33155"
+      },
+      {
+        "round": 4,
+        "url": "https://lichess.org/api/broadcast/round/wIwJtPqz.pgn?comments=false&clocks=true",
+        "sha256": "ed602539bdd02e84f29f0bf2021e26947c522e5424c93f3ccf702d21c5a623cb"
+      },
+      {
+        "round": 5,
+        "url": "https://lichess.org/api/broadcast/round/ueVpeXxW.pgn?comments=false&clocks=true",
+        "sha256": "ed02b3a69955bbf364b26098dbc9fd217d81ff5e111f274c2a4ad481caf0ccbe"
+      },
+      {
+        "round": 6,
+        "url": "https://lichess.org/api/broadcast/round/b0ACq4LF.pgn?comments=false&clocks=true",
+        "sha256": "0681eb7dd9787ebeb7fc1e3d929132682bf504d7bd9a5b01d9f8a7a4d9c73a52"
+      }
+    ]
   }
 }

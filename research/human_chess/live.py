@@ -26,6 +26,7 @@ from .blend import (
     pressure_context,
     tactical_rerank,
 )
+from .context_forecast import CONTEXT_MODEL, load_prior_games, matchup_counts, pressure_rerank
 from .data import digest
 from .experiment import outcome_vector, probabilities
 from .features import vectors
@@ -167,6 +168,13 @@ class Predictor:
                 raise ValueError("Frozen primary checkpoint changed")
             if b.get("primary_model") != spec["spec"]["name"]:
                 raise ValueError("Primary model designation differs from checkpoint")
+        study = b.get("blend_study") or {}
+        self.opponent_games = []
+        if study.get("head_to_head"):
+            self.opponent_games = load_prior_games(
+                root, study["head_to_head"], (b["expected_white"], b["expected_black"]),
+                int(b["expected_round"].split(".")[0]),
+            )
         self.human_history = None
         self.personas = None
         self.adaptive_model = None
@@ -269,6 +277,7 @@ class Predictor:
             forecasts[b["primary_model"]] = self.challenger.probabilities(position, moves)
         study = b.get("blend_study")
         pressure = None
+        context_details = None
         if study:
             primary = forecasts[b["primary_model"]]
             forecasts[FIXED_BLEND] = blend(primary, forecasts["engine"]).tolist()
@@ -278,6 +287,15 @@ class Predictor:
                     primary, loss, study["tactical_weight"]
                 ).tolist()
             pressure = pressure_context(study["standings"], pid, study["scheduled_start"])
+            if study.get("head_to_head") and TACTICAL_RERANKER in forecasts:
+                counts = matchup_counts(self.opponent_games, board, s["moves"], pid, opp)
+                p, context_details = pressure_rerank(
+                    forecasts[TACTICAL_RERANKER], candidates, board, clocks[side],
+                    clocks[1 - side], b["time_control"], pressure["score_margin"],
+                    pressure["rounds_remaining"], counts,
+                )
+                context_details["head_to_head_games"] = len(self.opponent_games)
+                forecasts[CONTEXT_MODEL] = p.tolist()
         outcome = b["outcome"]
         wdl = softmax(outcome_vector(row) @ np.array(outcome["weights"]) / outcome["temperature"])
         from .signals import export_signals
@@ -359,6 +377,8 @@ class Predictor:
                 pass
         try:
             signal_packet = export_signals(row, self.models, forecasts, b)
+            if context_details is not None:
+                signal_packet["context_forecast"] = context_details
             signal_packet["adaptive_context"] = adaptive_context
             signal_packet["persona_context"] = persona_context
             if persona_context:
@@ -386,6 +406,7 @@ class Predictor:
             signal_packet = None
         return dict(
             **({"standings_context": pressure} if pressure is not None else {}),
+            **({"context_forecast": context_details} if context_details is not None else {}),
             adaptive_context=adaptive_context,
             persona_context=persona_context,
             human_context=human_context,
@@ -592,6 +613,7 @@ def run_live(bundle_dir, output, max_seconds=28800, mode="live", source=None):
                 "signals.py",
                 "adaptive.py",
                 "blend.py",
+                "context_forecast.py",
                 "sequence_eval.py",
                 "persona.py",
                 "phase.py",
