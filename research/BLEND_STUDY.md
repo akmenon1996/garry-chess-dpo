@@ -86,3 +86,45 @@ baseline and its multi-move rollouts remain available for comparisons.
 Broadcast sources: [Game 1](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-1/xLgOJ6cb),
 [Game 2](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-2/L3j03TZq),
 [Game 3](https://lichess.org/broadcast/fide-world-chess-championship-2026/game-3/fnmEB1kH).
+
+## Human context experiment
+
+`dsc-context` starts from the tactical reranker and adjusts its probabilities
+before recording the forecast. The three independent adjustments are fixed
+hypotheses for prospective evaluation:
+
+- **Clock.** Use both players' last reported clocks. Below 30 seconds per move
+  to the next control, or five minutes when no further control is scheduled,
+  soften the distribution. The mover's urgency is stronger when the opponent
+  has more time. Missing mover clocks give a neutral adjustment.
+- **Match.** Scale the direction and intensity of the draw preference by
+  pregame score margin divided by scheduled games remaining. A trailing player
+  gets less relative weight on drawish moves, and a leader gets more. The draw
+  propensity comes from Stockfish's score-to-WDL mapping for each move.
+- **Head-to-head.** Use move choices at the exact same prefix by the same player
+  with the same color against that opponent. Each verified earlier visit adds one
+  observation to a prior weighted like 12 visits. A position without a match
+  keeps the clock- and match-adjusted distribution.
+
+Game 7 uses the six completed prior rounds, verified against frozen hashes of
+their result, players, round and moves. The recorder checks the hashes again at
+load time and reports coverage. Unavailable or changed source games contribute
+zero observations. The site displays which evidence was active for a forecast.
+
+Six-game development replay, using recorded pre-move clocks and only results or
+move orders from strictly earlier rounds:
+
+| Forecast | First suggestion | Top three | Log loss |
+| --- | ---: | ---: | ---: |
+| Tactical reranker | 280/446 | 399/446 | 1.00200 |
+| Clock only | 280/446 | 399/446 | 1.00225 |
+| Match only | 280/446 | 399/446 | 1.00212 |
+| Head-to-head only | 279/446 | 399/446 | 1.00196 |
+| All three | 279/446 | 399/446 | 1.00233 |
+
+Clock pressure was active on five decisions, non-tied match standings on 50 and
+matching head-to-head move orders on 14. The replay uses a single championship
+match, and the contextual coefficients are manually specified rather than
+estimated from multiple events. The tactical model remains the site default.
+Use the experimental model and its per-position inputs for the prospective
+comparison.

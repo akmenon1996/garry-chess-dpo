@@ -212,6 +212,8 @@ def project(events, bundle_hash, mode="live", status="running"):
         )
         if f.get("standings_context") is not None:
             entry["standings_context"] = f["standings_context"]
+        if f.get("context_forecast") is not None:
+            entry["context_forecast"] = f["context_forecast"]
         extra = analyses.get(event["seq"])
         if extra:
             entry["analysis"] = dict(extra[0]["data"], committed_at=extra[1]["utc"])
@@ -261,6 +263,7 @@ def project(events, bundle_hash, mode="live", status="running"):
                 adaptive_context=entry.get('adaptive_context'),
                 persona_context=entry.get('persona_context'),
                 standings_context=entry.get('standings_context'),
+                context_forecast=entry.get('context_forecast'),
             )
             state["outcome_forecast"] = entry["outcome"]
             state["analysis"] = entry.get("analysis")

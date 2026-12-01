@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 
 from .blend import pressure_context
+from .context_forecast import prior_game, signature
 from .data import digest
 from .live import read_events, run_live
 from .public_state import project
@@ -34,6 +35,29 @@ def verified_download(url, destination, sha):
     temporary.replace(target)
 
 
+def fetch_opponent_game(root, game_id, source):
+    directory = root / game_id
+    directory.mkdir(exist_ok=True)
+    path = directory / f'head-to-head-{source["round"]}.pgn'
+    try:
+        if path.exists():
+            try:
+                if signature(prior_game(path.read_text())) == source["sha256"]:
+                    return
+            except (OSError, ValueError, KeyError):
+                pass
+        response = requests.get(source["url"], timeout=(10, 15))
+        response.raise_for_status()
+        if len(response.content) > 50_000 or signature(prior_game(response.text)) != source["sha256"]:
+            raise ValueError("Head-to-head source changed")
+        temporary = path.with_suffix(".partial")
+        temporary.write_text(response.text)
+        temporary.replace(path)
+    except (OSError, ValueError, KeyError, requests.RequestException) as error:
+        print(json.dumps(dict(head_to_head_round=source["round"], status="unavailable",
+                              error=type(error).__name__)), flush=True)
+
+
 def setup(config):
     root = Path(config["bundle_dir"])
     root.mkdir(parents=True, exist_ok=True)
@@ -49,6 +73,9 @@ def setup(config):
     b = json.loads((root / "bundle.json").read_text())
     if digest(root / "models.json") != b["models_sha256"]:
         raise ValueError("Legacy comparator fingerprint differs")
+    game = config.get("game") or {}
+    for source in game.get("head_to_head", []):
+        fetch_opponent_game(root, game["id"], source)
     engine = config["engine"]
     path = root / "stockfish.tar.gz"
     verified_download(engine["url"], path, engine["archive_sha256"])
@@ -111,6 +138,8 @@ def recording_bundle(config):
         if type(weight) not in (float, int) or not isfinite(weight) or weight < 0:
             raise ValueError("Invalid tactical reranker weight")
         study["tactical_weight"] = weight
+    if game.get("head_to_head"):
+        study["head_to_head"] = game["head_to_head"]
     bundle.update(
         expected_white=white,
         expected_black=black,
