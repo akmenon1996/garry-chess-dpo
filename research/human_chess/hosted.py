@@ -170,6 +170,22 @@ def load_config(path):
     return config
 
 
+def configure_model_inputs(config):
+    for variable in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+        os.environ.pop(variable, None)
+    for artifact in config.get("experimental_artifacts", []):
+        if artifact.get("variable") not in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
+            raise ValueError("Unexpected experimental environment target")
+        if Path(artifact["path"]).exists() and digest(artifact["path"]) == artifact["sha256"]:
+            os.environ[artifact["variable"]] = artifact["path"]
+    os.environ["CHESS_PROGRESSIVE_ENGINE"] = "1" if config.get("progressive_engine") else "0"
+    history = config.get("human_history")
+    if history and Path(history["path"]).exists() and digest(history["path"]) == history["sha256"]:
+        os.environ["CHESS_HUMAN_HISTORY"] = history["path"]
+    else:
+        os.environ.pop("CHESS_HUMAN_HISTORY", None)
+
+
 def run(config, output, seconds, mode="live"):
     game = config.get("game")
     end = datetime.fromisoformat(game["recording_end"] if game else "2026-11-30T23:00:00+00:00")
@@ -187,19 +203,7 @@ def run(config, output, seconds, mode="live"):
         os.environ["CHESS_GAME_ID"] = game["id"]
         os.environ["CHESS_SCHEDULED_START"] = game["scheduled_start"]
     root, bundle_hash = recording_bundle(config)
-    for variable in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
-        os.environ.pop(variable, None)
-    for artifact in config.get("experimental_artifacts", []):
-        if artifact.get("variable") not in ["CHESS_PERSONAS", "CHESS_ADAPTIVE_MODEL"]:
-            raise ValueError("Unexpected experimental environment target")
-        if Path(artifact["path"]).exists() and digest(artifact["path"]) == artifact["sha256"]:
-            os.environ[artifact["variable"]] = artifact["path"]
-    os.environ["CHESS_PROGRESSIVE_ENGINE"] = "1" if config.get("progressive_engine") else "0"
-    history = config.get("human_history")
-    if history and Path(history["path"]).exists() and digest(history["path"]) == history["sha256"]:
-        os.environ["CHESS_HUMAN_HISTORY"] = history["path"]
-    else:
-        os.environ.pop("CHESS_HUMAN_HISTORY", None)
+    configure_model_inputs(config)
     stop = threading.Event()
     failures = []
     archive = [None]
